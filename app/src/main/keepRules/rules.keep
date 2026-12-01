@@ -1,0 +1,6 @@
+# R8 / ProGuard rules for NonTeachingStaffChanges
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keep class com.uom.vvdmc.ntsc.data.model.** { *; }
+-keepclassmembers class com.uom.vvdmc.ntsc.data.model.** { *; }
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**

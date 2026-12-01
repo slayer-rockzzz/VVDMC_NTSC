@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "192931888501",
+    "project_id": "vvdc-ntsc",
+    "storage_bucket": "vvdc-ntsc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:192931888501:android:cf3c49679d6ebc78b7673c",
+        "android_client_info": {
+          "package_name": "com.uom.vvdmc.ntsc"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDdtqa3Q0D8Av7-DVisiPz1e_dCvO-JjUo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
