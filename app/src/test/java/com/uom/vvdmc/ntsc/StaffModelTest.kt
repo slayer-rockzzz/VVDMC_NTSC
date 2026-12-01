@@ -615,5 +615,48 @@ class StaffModelTest {
         assertFalse(manuallyUnlockedPaid.isAttendanceLocked)
         assertEquals(600.0, manuallyUnlockedPaid.effectiveRateFor(emp), 0.001)
     }
+
+    @Test
+    fun testBuildGitHubReleaseInfoParsing() {
+        val sampleBody = """
+            Automated signed release build from GitHub Actions.
+
+            - **Version Name:** `1.2.0`
+            - **Version Code:** `10200`
+            - **APK SHA-256:** `f19bd959c7c8fbf1e47b0cad47dde927834e3ec108c59dc4591c43011a883591`
+        """.trimIndent()
+        val parsed = com.uom.vvdmc.ntsc.util.AppUpdateManager.buildGitHubReleaseInfo(
+            tagName = "v1.2.0",
+            releaseName = "NTSC v1.2.0 (build 10200)",
+            body = sampleBody,
+            assetName = "app-release.apk",
+            assetSizeBytes = 18_621_107L,
+            downloadUrl = "https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.2.0/app-release.apk",
+            assetDigest = "sha256:F19BD959C7C8FBF1E47B0CAD47DDE927834E3EC108C59DC4591C43011A883591"
+        )
+        assertEquals("1.2.0", parsed.versionName)
+        assertEquals(10200L, parsed.versionCode)
+        assertEquals(
+            "f19bd959c7c8fbf1e47b0cad47dde927834e3ec108c59dc4591c43011a883591",
+            parsed.sha256
+        )
+        assertEquals(
+            "https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.2.0/app-release.apk",
+            parsed.downloadUrl
+        )
+        assertTrue(parsed.releaseNotes.contains("1.2.0"))
+
+        val fallbackParsed = com.uom.vvdmc.ntsc.util.AppUpdateManager.buildGitHubReleaseInfo(
+            tagName = "v1.3.4",
+            releaseName = "Release 1.3.4",
+            body = "Added dark mode polish",
+            assetName = "app-release.apk",
+            assetSizeBytes = 10_000_000L,
+            downloadUrl = "https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.3.4/app-release.apk"
+        )
+        assertEquals("1.3.4", fallbackParsed.versionName)
+        assertEquals(10304L, fallbackParsed.versionCode)
+        assertEquals("Added dark mode polish", fallbackParsed.releaseNotes)
+    }
 }
 

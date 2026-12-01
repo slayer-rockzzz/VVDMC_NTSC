@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import com.uom.vvdmc.ntsc.data.model.AppUpdateConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -17,8 +18,22 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
+data class GitHubReleaseInfo(
+    val tagName: String,
+    val releaseName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val downloadUrl: String,
+    val sha256: String,
+    val releaseNotes: String,
+    val assetName: String,
+    val assetSizeBytes: Long
+)
+
 object AppUpdateManager {
 
+    const val GITHUB_OWNER = "slayer-rockzzz"
+    const val GITHUB_REPO = "VVDMC_NTSC"
     private const val UPDATE_CACHE_DIR = "app_updates"
     private const val MAX_REDIRECTS = 6
 
@@ -33,7 +48,7 @@ object AppUpdateManager {
                 pkgInfo.versionCode.toLong()
             }
         } catch (_: Exception) {
-            10100L
+            10200L
         }
     }
 
@@ -41,9 +56,189 @@ object AppUpdateManager {
         return try {
             @Suppress("DEPRECATION")
             val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pkgInfo.versionName ?: "1.1.0"
+            pkgInfo.versionName ?: "1.2.0"
         } catch (_: Exception) {
-            "1.1.0"
+            "1.2.0"
+        }
+    }
+
+    fun buildGitHubReleaseInfo(
+        tagName: String,
+        releaseName: String,
+        body: String,
+        assetName: String,
+        assetSizeBytes: Long,
+        downloadUrl: String,
+        assetDigest: String = ""
+    ): GitHubReleaseInfo {
+        val cleanTag = tagName.trim()
+        val cleanName = releaseName.trim()
+        val cleanBody = body.replace("\r\n", "\n")
+
+        val bodyVersionName = Regex("""(?im)Version\s+Name\s*:\s*\*{0,2}\s*`?([0-9A-Za-z._-]+)`?""")
+            .find(cleanBody)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val tagVersionName = cleanTag.removePrefix("v").removePrefix("V").trim()
+        val nameVersionName = Regex("""v?(\d+\.\d+(?:\.\d+)?)""")
+            .find(cleanName)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val resolvedVersionName = bodyVersionName
+            .ifBlank { tagVersionName }
+            .ifBlank { nameVersionName }
+
+        val bodyVersionCode = Regex("""(?im)Version\s+Code\s*:\s*\*{0,2}\s*`?(\d+)`?""")
+            .find(cleanBody)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        val nameVersionCode = Regex("""(?i)\bbuild\s+(\d+)""")
+            .find(cleanName)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        val semVerFallbackCode = Regex("""^(\d+)\.(\d+)\.(\d+)""")
+            .find(resolvedVersionName)?.let { match ->
+                val maj = match.groupValues[1].toLongOrNull() ?: 0L
+                val min = match.groupValues[2].toLongOrNull() ?: 0L
+                val pat = match.groupValues[3].toLongOrNull() ?: 0L
+                maj * 10000L + min * 100L + pat
+            }
+        val resolvedVersionCode = bodyVersionCode
+            ?: nameVersionCode
+            ?: semVerFallbackCode
+            ?: 0L
+
+        val digestSha = assetDigest.trim()
+            .removePrefix("sha256:")
+            .removePrefix("SHA256:")
+            .trim()
+            .takeIf { it.isNotBlank() && AppUpdateConfig.isValidSha256OrBlank(it) }
+            ?.let { AppUpdateConfig.normalizeSha256(it) }
+            .orEmpty()
+        val bodySha = Regex("""(?im)SHA-?256\s*:\s*\*{0,2}\s*`?([0-9a-fA-F]{64})`?""")
+            .find(cleanBody)?.groupValues?.getOrNull(1)
+            ?.let { AppUpdateConfig.normalizeSha256(it) }
+            .orEmpty()
+        val resolvedSha256 = digestSha.ifBlank { bodySha }
+
+        val filteredNotes = cleanBody
+            .lineSequence()
+            .filterNot { line ->
+                val t = line.trim()
+                t.equals("Automated signed release build from GitHub Actions.", ignoreCase = true) ||
+                    t.matches(Regex("""^-?\s*\*{0,2}Version\s+Name:\*{0,2}.*""", RegexOption.IGNORE_CASE)) ||
+                    t.matches(Regex("""^-?\s*\*{0,2}Version\s+Code:\*{0,2}.*""", RegexOption.IGNORE_CASE)) ||
+                    t.matches(Regex("""^-?\s*\*{0,2}APK\s+SHA-?256:\*{0,2}.*""", RegexOption.IGNORE_CASE))
+            }
+            .joinToString("\n")
+            .trim()
+        val resolvedNotes = filteredNotes.ifBlank {
+            if (resolvedVersionName.isNotBlank() && resolvedVersionCode > 0L) {
+                "Update v$resolvedVersionName (build $resolvedVersionCode) is ready to install."
+            } else if (resolvedVersionName.isNotBlank()) {
+                "Update v$resolvedVersionName is ready to install."
+            } else {
+                ""
+            }
+        }
+
+        return GitHubReleaseInfo(
+            tagName = cleanTag,
+            releaseName = cleanName,
+            versionName = resolvedVersionName,
+            versionCode = resolvedVersionCode,
+            downloadUrl = downloadUrl.trim(),
+            sha256 = resolvedSha256,
+            releaseNotes = resolvedNotes,
+            assetName = assetName.trim(),
+            assetSizeBytes = assetSizeBytes.coerceAtLeast(0L)
+        )
+    }
+
+    fun parseGitHubReleaseJson(jsonText: String): Result<GitHubReleaseInfo> {
+        return try {
+            val root = JSONObject(jsonText)
+            val tagName = root.optString("tag_name", "")
+            val releaseName = root.optString("name", "")
+            val body = root.optString("body", "")
+            val assets = root.optJSONArray("assets")
+
+            var chosenUrl = ""
+            var chosenName = ""
+            var chosenSize = 0L
+            var chosenDigest = ""
+
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    val url = asset.optString("browser_download_url", "")
+                    if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                        val isPreferred = name.equals("app-release.apk", ignoreCase = true)
+                        if (chosenUrl.isBlank() || isPreferred) {
+                            chosenUrl = url
+                            chosenName = name
+                            chosenSize = asset.optLong("size", 0L)
+                            chosenDigest = asset.optString("digest", "")
+                        }
+                        if (isPreferred) break
+                    }
+                }
+            }
+
+            if (chosenUrl.isBlank()) {
+                return Result.failure(
+                    IllegalStateException("Latest GitHub release ($tagName) does not contain an .apk asset.")
+                )
+            }
+
+            Result.success(
+                buildGitHubReleaseInfo(
+                    tagName = tagName,
+                    releaseName = releaseName,
+                    body = body,
+                    assetName = chosenName,
+                    assetSizeBytes = chosenSize,
+                    downloadUrl = chosenUrl,
+                    assetDigest = chosenDigest
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Failed to parse GitHub release metadata: ${e.localizedMessage}"))
+        }
+    }
+
+    suspend fun fetchLatestGitHubRelease(
+        owner: String = GITHUB_OWNER,
+        repo: String = GITHUB_REPO
+    ): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
+        try {
+            val apiUrl = "https://api.github.com/repos/${owner.trim()}/${repo.trim()}/releases/latest"
+            val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "VVDC-NTSC-Updater/1.0")
+            }
+            connection = conn
+            val statusCode = conn.responseCode
+            val responseText = (if (statusCode in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                .orEmpty()
+
+            when (statusCode) {
+                in 200..299 -> parseGitHubReleaseJson(responseText)
+                404 -> Result.failure(
+                    IllegalStateException("No published GitHub release found for $owner/$repo (or repository is private).")
+                )
+                403, 429 -> Result.failure(
+                    IllegalStateException("GitHub API rate limit reached. Please wait a minute or use Advanced / More.")
+                )
+                else -> Result.failure(
+                    IllegalStateException("GitHub API error (HTTP $statusCode). Use Advanced / More to enter details manually.")
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(e.localizedMessage ?: "Unable to reach GitHub. Check your internet connection.")
+            )
+        } finally {
+            connection?.disconnect()
         }
     }
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -417,12 +419,13 @@ fun AdminPushAppUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val currentCode = remember { AppUpdateManager.getCurrentVersionCode(context) }
     val currentName = remember { AppUpdateManager.getCurrentVersionName(context) }
     val activeCloudUpdate = FirebaseSyncManager.latestAppUpdate
 
     var versionCodeText by remember {
-        mutableStateOf((activeCloudUpdate?.versionCode ?: (currentCode + 1L)).toString())
+        mutableStateOf(activeCloudUpdate?.versionCode?.takeIf { it > 0L }?.toString() ?: "")
     }
     var versionNameText by remember {
         mutableStateOf(activeCloudUpdate?.versionName?.ifBlank { "" } ?: "")
@@ -439,17 +442,114 @@ fun AdminPushAppUpdateDialog(
     var isMandatory by remember {
         mutableStateOf(activeCloudUpdate?.isMandatory ?: false)
     }
+
+    var showAdvanced by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var isFetching by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
+    var fetchedLabel by remember { mutableStateOf<String?>(null) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = isFetching || isPublishing
+
+    fun handleFetchLatest() {
+        AppHaptics.performHaptic(context)
+        validationError = null
+        isFetching = true
+        scope.launch {
+            val result = AppUpdateManager.fetchLatestGitHubRelease()
+            isFetching = false
+            result.onSuccess { info ->
+                versionCodeText = if (info.versionCode > 0L) info.versionCode.toString() else ""
+                versionNameText = info.versionName
+                downloadUrlText = info.downloadUrl
+                sha256Text = info.sha256
+                releaseNotesText = info.releaseNotes
+
+                val sizeLabel = if (info.assetSizeBytes > 0L) {
+                    " • ${AppUpdateManager.formatBytes(info.assetSizeBytes)}"
+                } else ""
+                val shaLabel = if (info.sha256.isNotBlank()) " • SHA-256 ready" else ""
+                fetchedLabel = "Fetched ${info.tagName.ifBlank { "v${info.versionName}" }} (build ${info.versionCode})$sizeLabel$shaLabel"
+                Toast.makeText(
+                    context,
+                    "Fetched v${info.versionName} (build ${info.versionCode}) from GitHub",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }.onFailure { err ->
+                validationError = err.localizedMessage ?: "Failed to fetch latest release from GitHub."
+            }
+        }
+    }
+
+    fun handlePushUpdate() {
+        AppHaptics.performHaptic(context)
+        val parsedCode = versionCodeText.trim().toLongOrNull()
+        val cleanName = versionNameText.trim()
+        val urlErr = if (downloadUrlText.isBlank()) {
+            "Tap 'Fetch Update' first, or open 'Advanced / More' to enter details manually."
+        } else {
+            AppUpdateConfig.validateApkUrl(downloadUrlText)
+        }
+
+        when {
+            urlErr != null -> {
+                validationError = urlErr
+            }
+            parsedCode == null || parsedCode <= 0L -> {
+                validationError = "Enter a valid positive integer Version Code (e.g. ${currentCode + 1})."
+                showAdvanced = true
+            }
+            cleanName.isEmpty() -> {
+                validationError = "Enter a Version Name (e.g. 1.2.0)."
+                showAdvanced = true
+            }
+            !AppUpdateConfig.isValidSha256OrBlank(sha256Text) -> {
+                validationError = "SHA-256 must be blank or a valid 64-character hex string."
+                showAdvanced = true
+            }
+            else -> {
+                validationError = null
+                isPublishing = true
+                val config = AppUpdateConfig(
+                    versionCode = parsedCode,
+                    versionName = cleanName,
+                    downloadUrl = downloadUrlText.trim(),
+                    releaseNotes = releaseNotesText.trim(),
+                    sha256 = AppUpdateConfig.normalizeSha256(sha256Text),
+                    isMandatory = isMandatory,
+                    publishedBy = "Admin"
+                )
+                FirebaseSyncManager.publishAppUpdate(config) { success, err ->
+                    isPublishing = false
+                    if (success) {
+                        ActivityLogger.log(
+                            context = context,
+                            category = LogCategory.SETTINGS_EXPORT,
+                            action = "App Update Published",
+                            details = "Published v${config.versionName} (build ${config.versionCode}) | Mandatory: ${config.isMandatory}"
+                        )
+                        Toast.makeText(
+                            context,
+                            "Update v${config.versionName} pushed to all devices!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        onDismiss()
+                    } else {
+                        validationError = err ?: "Failed to publish update."
+                    }
+                }
+            }
+        }
+    }
 
     Dialog(
-        onDismissRequest = { if (!isPublishing) onDismiss() },
+        onDismissRequest = { if (!isBusy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
+                .fillMaxWidth(0.92f)
                 .heightIn(max = 760.dp),
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface
@@ -479,7 +579,7 @@ fun AdminPushAppUpdateDialog(
                             )
                         }
                     }
-                    TextButton(enabled = !isPublishing, onClick = onDismiss) {
+                    TextButton(enabled = !isBusy, onClick = onDismiss) {
                         Text("Close")
                     }
                 }
@@ -493,7 +593,7 @@ fun AdminPushAppUpdateDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Active cloud update banner
+                    // Active cloud update banner (if already pushed)
                     if (activeCloudUpdate != null) {
                         val dateStr = remember(activeCloudUpdate.publishedAtMillis) {
                             if (activeCloudUpdate.publishedAtMillis > 0L) {
@@ -511,25 +611,19 @@ fun AdminPushAppUpdateDialog(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Live Cloud Update: v${activeCloudUpdate.versionName.ifBlank { activeCloudUpdate.versionCode.toString() }} (build ${activeCloudUpdate.versionCode})",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.5.sp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
+                                Text(
+                                    text = "Live Cloud Update: v${activeCloudUpdate.versionName.ifBlank { activeCloudUpdate.versionCode.toString() }} (build ${activeCloudUpdate.versionCode})",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
                                 Text(
                                     text = "Published: $dateStr • ${if (activeCloudUpdate.isMandatory) "Mandatory" else "Optional"}",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                                 )
                                 OutlinedButton(
-                                    enabled = !isPublishing,
+                                    enabled = !isBusy,
                                     onClick = {
                                         AppHaptics.performHaptic(context)
                                         isPublishing = true
@@ -560,149 +654,87 @@ fun AdminPushAppUpdateDialog(
                         }
                     }
 
-                    // Expandable Release Guide
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showGuide = !showGuide }
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                    // Compact status feedback for fetched release
+                    if (!fetchedLabel.isNullOrBlank()) {
+                        Surface(
+                            color = Color(0xFFE8F5E9),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF81C784)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "How to release an update (GitHub Releases)",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp
-                                    )
-                                }
                                 Icon(
-                                    imageVector = if (showGuide) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF2E7D32),
+                                    modifier = Modifier.size(17.dp)
                                 )
-                            }
-                            AnimatedVisibility(visible = showGuide) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "1. Increase versionCode & versionName in app/build.gradle.kts.\n" +
-                                        "2. Build signed APK using your backed-up .jks release key.\n" +
-                                        "3. Upload the .apk to GitHub Releases → right-click the .apk asset → Copy link address.\n" +
-                                        "4. Paste the direct .apk link below and tap Publish Update. Zero Firebase Storage used!",
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 8.dp)
+                                    text = fetchedLabel.orEmpty(),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF1B5E20)
                                 )
                             }
                         }
                     }
 
+                    // Two primary action buttons: Fetch Update + Push Update
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = versionCodeText,
-                            onValueChange = {
-                                if (it.all { ch -> ch.isDigit() }) {
-                                    versionCodeText = it
-                                    validationError = null
-                                }
-                            },
-                            label = { Text("Version Code *") },
-                            placeholder = { Text((currentCode + 1).toString()) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
+                        OutlinedButton(
+                            enabled = !isBusy,
+                            onClick = { handleFetchLatest() },
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = versionNameText,
-                            onValueChange = {
-                                versionNameText = it
-                                validationError = null
-                            },
-                            label = { Text("Version Name *") },
-                            placeholder = { Text("1.0.1") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = downloadUrlText,
-                        onValueChange = {
-                            downloadUrlText = it
-                            validationError = null
-                        },
-                        label = { Text("Direct APK URL (HTTPS) *") },
-                        placeholder = { Text("https://github.com/user/repo/releases/download/v1.0.1/app-release.apk") },
-                        singleLine = false,
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = releaseNotesText,
-                        onValueChange = { releaseNotesText = it },
-                        label = { Text("Release Notes (Shown to staff)") },
-                        placeholder = { Text("• Added staff photos in Attendance\n• Bug fixes and speed improvements") },
-                        singleLine = false,
-                        minLines = 2,
-                        maxLines = 5,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = sha256Text,
-                        onValueChange = {
-                            sha256Text = it
-                            validationError = null
-                        },
-                        label = { Text("SHA-256 Checksum (Optional)") },
-                        placeholder = { Text("64-character hex hash (from Get-FileHash)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Mandatory Update",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
+                            if (isFetching) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
                                 )
-                                Text(
-                                    text = "Hide 'Later' button until user updates",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Fetching...", maxLines = 1)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.CloudSync,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Fetch Update", maxLines = 1)
                             }
-                            Switch(
-                                checked = isMandatory,
-                                onCheckedChange = { isMandatory = it }
-                            )
+                        }
+
+                        Button(
+                            enabled = !isBusy,
+                            onClick = { handlePushUpdate() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isPublishing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Pushing...", maxLines = 1)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Push Update", maxLines = 1)
+                            }
                         }
                     }
 
@@ -714,76 +746,183 @@ fun AdminPushAppUpdateDialog(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                }
 
-                HorizontalDivider()
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(enabled = !isPublishing, onClick = onDismiss) {
-                        Text("Cancel")
+                    // Small "Advanced / More" toggle line
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isBusy) {
+                                AppHaptics.performHaptic(context)
+                                showAdvanced = !showAdvanced
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = if (showAdvanced) "Hide Advanced / More" else "Advanced / More",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        enabled = !isPublishing,
-                        onClick = {
-                            AppHaptics.performHaptic(context)
-                            val parsedCode = versionCodeText.trim().toLongOrNull()
-                            val cleanName = versionNameText.trim()
-                            val urlErr = AppUpdateConfig.validateApkUrl(downloadUrlText)
-                            when {
-                                parsedCode == null || parsedCode <= 0L -> {
-                                    validationError = "Enter a valid positive integer Version Code (e.g. ${currentCode + 1})."
-                                }
-                                cleanName.isEmpty() -> {
-                                    validationError = "Enter a Version Name (e.g. 1.2)."
-                                }
-                                urlErr != null -> {
-                                    validationError = urlErr
-                                }
-                                !AppUpdateConfig.isValidSha256OrBlank(sha256Text) -> {
-                                    validationError = "SHA-256 must be blank or a valid 64-character hex string."
-                                }
-                                else -> {
-                                    validationError = null
-                                    isPublishing = true
-                                    val config = AppUpdateConfig(
-                                        versionCode = parsedCode,
-                                        versionName = cleanName,
-                                        downloadUrl = downloadUrlText.trim(),
-                                        releaseNotes = releaseNotesText.trim(),
-                                        sha256 = AppUpdateConfig.normalizeSha256(sha256Text),
-                                        isMandatory = isMandatory,
-                                        publishedBy = "Admin"
-                                    )
-                                    FirebaseSyncManager.publishAppUpdate(config) { success, err ->
-                                        isPublishing = false
-                                        if (success) {
-                                            ActivityLogger.log(
-                                                context = context,
-                                                category = LogCategory.SETTINGS_EXPORT,
-                                                action = "App Update Published",
-                                                details = "Published v${config.versionName} (build ${config.versionCode}) | Mandatory: ${config.isMandatory}"
+
+                    // Hidden manual fields (Version Name, Version Code, URL, SHA-256, Notes, Mandatory)
+                    AnimatedVisibility(visible = showAdvanced) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            HorizontalDivider()
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showGuide = !showGuide }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
                                             )
-                                            Toast.makeText(
-                                                context,
-                                                "Update v${config.versionName} pushed to all devices!",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            onDismiss()
-                                        } else {
-                                            validationError = err ?: "Failed to publish update."
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "GitHub Releases (${AppUpdateManager.GITHUB_OWNER}/${AppUpdateManager.GITHUB_REPO})",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp
+                                            )
                                         }
+                                        Icon(
+                                            imageVector = if (showGuide) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = showGuide) {
+                                        Text(
+                                            text = "1. Commit & tag a new version (e.g. v1.2.0) and push to GitHub.\n" +
+                                                "2. GitHub Actions builds & signs app-release.apk automatically.\n" +
+                                                "3. Tap 'Fetch Update' above to auto-fill Version, APK URL & SHA-256, or edit any field manually below before tapping 'Push Update'.",
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 8.dp)
+                                        )
                                     }
                                 }
                             }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = versionCodeText,
+                                    onValueChange = {
+                                        if (it.all { ch -> ch.isDigit() }) {
+                                            versionCodeText = it
+                                            validationError = null
+                                        }
+                                    },
+                                    label = { Text("Version Code *") },
+                                    placeholder = { Text((currentCode + 1).toString()) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = versionNameText,
+                                    onValueChange = {
+                                        versionNameText = it
+                                        validationError = null
+                                    },
+                                    label = { Text("Version Name *") },
+                                    placeholder = { Text("1.2.0") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = downloadUrlText,
+                                onValueChange = {
+                                    downloadUrlText = it
+                                    validationError = null
+                                },
+                                label = { Text("Direct APK URL (HTTPS) *") },
+                                placeholder = { Text("https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.2.0/app-release.apk") },
+                                singleLine = false,
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = releaseNotesText,
+                                onValueChange = { releaseNotesText = it },
+                                label = { Text("Release Notes (Shown to staff)") },
+                                placeholder = { Text("• Bug fixes and improvements") },
+                                singleLine = false,
+                                minLines = 2,
+                                maxLines = 5,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = sha256Text,
+                                onValueChange = {
+                                    sha256Text = it
+                                    validationError = null
+                                },
+                                label = { Text("SHA-256 Checksum (Optional)") },
+                                placeholder = { Text("64-character hex hash") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Mandatory Update",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = "Hide 'Later' button until user updates",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isMandatory,
+                                        onCheckedChange = { isMandatory = it }
+                                    )
+                                }
+                            }
                         }
-                    ) {
-                        Text(if (isPublishing) "Publishing..." else "Publish Update")
                     }
                 }
             }
