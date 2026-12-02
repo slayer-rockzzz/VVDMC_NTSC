@@ -707,7 +707,14 @@ fun SessionManagerDialog(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search month, year, or dates (e.g. Jan 2025)", fontSize = 12.sp) },
+                            placeholder = {
+                                Text(
+                                    text = "Search month, year, or dates",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {

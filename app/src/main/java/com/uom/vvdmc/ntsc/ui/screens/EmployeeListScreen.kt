@@ -6,9 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
-import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,35 +29,28 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import com.uom.vvdmc.ntsc.data.model.AttendanceSession
-import com.uom.vvdmc.ntsc.data.model.StaffAttendanceEntry
-import com.uom.vvdmc.ntsc.ui.components.EmployeeAvatar
-import com.uom.vvdmc.ntsc.ui.components.SensitiveActionAuthDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,29 +58,34 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.uom.vvdmc.ntsc.data.model.AttendanceSession
 import com.uom.vvdmc.ntsc.data.model.Employee
 import com.uom.vvdmc.ntsc.data.model.LogCategory
+import com.uom.vvdmc.ntsc.data.model.StaffAttendanceEntry
 import com.uom.vvdmc.ntsc.pdf.PdfGenerator
+import com.uom.vvdmc.ntsc.ui.components.EmployeeAvatar
 import com.uom.vvdmc.ntsc.ui.components.EmployeeDialog
+import com.uom.vvdmc.ntsc.ui.components.SensitiveActionAuthDialog
+import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
-import com.uom.vvdmc.ntsc.util.HapticIntensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Collections
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,9 +113,6 @@ fun EmployeeListScreen(
     var employeeToDelete by remember { mutableStateOf<Employee?>(null) }
     var employeeForStats by remember { mutableStateOf<Employee?>(null) }
     var pendingCsvAnalysis by remember { mutableStateOf<CsvAndBackupHelper.CsvImportAnalysis?>(null) }
-
-    var draggedEmpId by remember { mutableStateOf<Long?>(null) }
-    var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
 
     // Launcher for importing CSV
     val csvImportLauncher = rememberLauncherForActivityResult(
@@ -392,82 +385,27 @@ fun EmployeeListScreen(
                         key = { _, emp -> emp.id },
                         contentType = { _, _ -> "employeeCard" }
                     ) { index, emp ->
-                        val isBeingDragged = canReorder && draggedEmpId == emp.id
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer {
-                                    if (isBeingDragged) {
-                                        translationY = dragAccumulatedY * 0.45f
-                                        scaleX = 1.025f
-                                        scaleY = 1.025f
-                                        shadowElevation = 12f
-                                    }
-                                }
-                                .then(
-                                    if (canReorder) {
-                                        Modifier.pointerInput(emp.id, canReorder) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = {
-                                                    AppHaptics.performHaptic(context, HapticIntensity.MEDIUM)
-                                                    draggedEmpId = emp.id
-                                                    dragAccumulatedY = 0f
-                                                },
-                                                onDrag = { _, dragAmount ->
-                                                    dragAccumulatedY += dragAmount.y
-                                                    val curIdx = currentList.indexOfFirst { it.id == emp.id }
-                                                    val dragStep = 60f
-                                                    if (dragAccumulatedY > dragStep && curIdx in 0 until currentList.size - 1) {
-                                                        val reordered = currentList.toMutableList()
-                                                        Collections.swap(reordered, curIdx, curIdx + 1)
-                                                        currentList = reordered
-                                                        dragAccumulatedY -= dragStep
-                                                        AppHaptics.performHaptic(context, HapticIntensity.LIGHT)
-                                                    } else if (dragAccumulatedY < -dragStep && curIdx > 0 && curIdx < currentList.size) {
-                                                        val reordered = currentList.toMutableList()
-                                                        Collections.swap(reordered, curIdx, curIdx - 1)
-                                                        currentList = reordered
-                                                        dragAccumulatedY += dragStep
-                                                        AppHaptics.performHaptic(context, HapticIntensity.LIGHT)
-                                                    }
-                                                },
-                                                onDragEnd = {
-                                                    draggedEmpId = null
-                                                    dragAccumulatedY = 0f
-                                                    onReorderEmployees(currentList)
-                                                },
-                                                onDragCancel = {
-                                                    draggedEmpId = null
-                                                    dragAccumulatedY = 0f
-                                                    currentList = employees
-                                                }
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                .animateItem()
                                 .clickable {
                                     AppHaptics.performHaptic(context)
                                     employeeForStats = emp
                                 },
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isBeingDragged) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                } else if (isDark) {
+                                containerColor = if (isDark) {
                                     Color(0xFF1E293B)
                                 } else {
                                     MaterialTheme.colorScheme.surface
                                 }
                             ),
-                            border = if (isBeingDragged) {
-                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                            } else if (isDark) {
+                            border = if (isDark) {
                                 BorderStroke(1.dp, Color(0xFF334155))
                             } else {
                                 BorderStroke(1.dp, Color(0xFFCBD5E1))
                             },
-                            elevation = CardDefaults.cardElevation(defaultElevation = if (isBeingDragged) 8.dp else 1.5.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Column(
@@ -553,35 +491,99 @@ fun EmployeeListScreen(
                                         }
                                     }
 
-                                    // Action buttons: Edit & Delete (Hold card to drag and reorder)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = {
-                                                AppHaptics.performHaptic(context)
-                                                employeeToEdit = emp
-                                            },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Edit",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                    // Action buttons: Reorder (Up/Down) + Vertical Edit & Delete
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        if (canReorder) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                IconButton(
+                                                    onClick = {
+                                                        if (index > 0) {
+                                                            AppHaptics.performHaptic(context)
+                                                            val reordered = currentList.toMutableList()
+                                                            Collections.swap(reordered, index, index - 1)
+                                                            currentList = reordered
+                                                            onReorderEmployees(reordered)
+                                                        }
+                                                    },
+                                                    enabled = index > 0,
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.KeyboardArrowUp,
+                                                        contentDescription = "Move Up",
+                                                        tint = if (index > 0) {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                                                        },
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        if (index < currentList.lastIndex) {
+                                                            AppHaptics.performHaptic(context)
+                                                            val reordered = currentList.toMutableList()
+                                                            Collections.swap(reordered, index, index + 1)
+                                                            currentList = reordered
+                                                            onReorderEmployees(reordered)
+                                                        }
+                                                    },
+                                                    enabled = index < currentList.lastIndex,
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                                        contentDescription = "Move Down",
+                                                        tint = if (index < currentList.lastIndex) {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                                                        },
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                AppHaptics.performHaptic(context)
-                                                employeeToDelete = emp
-                                            },
-                                            modifier = Modifier.size(32.dp)
+
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Delete",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    AppHaptics.performHaptic(context)
+                                                    employeeToEdit = emp
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Edit",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    AppHaptics.performHaptic(context)
+                                                    employeeToDelete = emp
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Delete",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

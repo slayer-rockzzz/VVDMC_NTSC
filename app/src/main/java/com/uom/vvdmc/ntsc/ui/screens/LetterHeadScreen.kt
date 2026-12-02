@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -448,7 +449,8 @@ fun LetterHeadScreen(
                         // 2. Reference No & Date
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = config.referenceNo,
@@ -460,7 +462,10 @@ fun LetterHeadScreen(
                                 text = if (config.outwardDate.isNotBlank()) "Date – ${config.outwardDate}" else "Date –",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color.Black
+                                color = Color.Black,
+                                modifier = Modifier
+                                    .padding(end = 16.dp)
+                                    .widthIn(min = 118.dp)
                             )
                         }
 

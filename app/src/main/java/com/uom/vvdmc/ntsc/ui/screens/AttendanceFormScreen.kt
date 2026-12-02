@@ -204,47 +204,7 @@ fun AttendanceFormScreen(
                             )
                         }
                     },
-                    actions = {
-                        Button(
-                            onClick = {
-                                AppHaptics.performHaptic(context)
-                                coroutineScope.launch {
-                                    val file = withContext(Dispatchers.IO) {
-                                        PdfGenerator.generateFinalizedBundlePdf(context, session, entries)
-                                    }
-                                    ActivityLogger.log(
-                                        context = context,
-                                        category = LogCategory.SETTINGS_EXPORT,
-                                        action = "Finalized Bundle PDF Generated",
-                                        details = "Generated combined Cover Letter + Bill + Attendance PDF (${entries.size} staff)",
-                                        session = session
-                                    )
-                                    PdfGenerator.openPdfInExternalViewer(context, file)
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .height(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.CheckCircle,
-                                contentDescription = "Finalized",
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Finalized",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp
-                            )
-                        }
-                    },
+                    actions = {},
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -278,103 +238,153 @@ fun AttendanceFormScreen(
                     isDarkHeader -> Color(0xFF80CBC4)
                     else -> Color(0xFF00695C)
                 }
+                val finalPillBg = if (isDarkHeader) Color(0xFF0D2B4E) else Color(0xFFE3F2FD)
+                val finalPillFg = if (isDarkHeader) Color(0xFF64B5F6) else Color(0xFF1565C0)
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp)
                             .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically
+                        contentAlignment = Alignment.Center
                     ) {
-                        Surface(
-                            color = paidPillBg,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, paidPillFg.copy(alpha = 0.45f)),
-                            modifier = Modifier.clickable {
-                                AppHaptics.performHaptic(context)
-                                if (session.isPaid) {
-                                    showConfirmMarkUnpaidDialog = true
-                                } else {
-                                    onToggleSessionPaidStatus?.invoke(session.id, true)
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = paidPillBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, paidPillFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.clickable {
+                                    AppHaptics.performHaptic(context)
+                                    if (session.isPaid) {
+                                        showConfirmMarkUnpaidDialog = true
+                                    } else {
+                                        onToggleSessionPaidStatus?.invoke(session.id, true)
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (session.isPaid) Icons.Default.CheckCircle else Icons.Default.Pending,
+                                        contentDescription = null,
+                                        tint = paidPillFg,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (session.isPaid) "PAID WEEK" else "UNPAID WEEK",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = paidPillFg
+                                    )
                                 }
                             }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (session.isPaid) Icons.Default.CheckCircle else Icons.Default.Pending,
-                                    contentDescription = null,
-                                    tint = paidPillFg,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (session.isPaid) "PAID WEEK" else "UNPAID WEEK",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = paidPillFg
-                                )
-                            }
-                        }
 
-                        Surface(
-                            color = lockPillBg,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, lockPillFg.copy(alpha = 0.45f)),
-                            modifier = Modifier.clickable {
-                                AppHaptics.performHaptic(context)
-                                if (isAttendanceLocked) {
-                                    if (session.isPaid) {
-                                        showLockedUnlockDialog = true
+                            Surface(
+                                color = lockPillBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, lockPillFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.clickable {
+                                    AppHaptics.performHaptic(context)
+                                    if (isAttendanceLocked) {
+                                        if (session.isPaid) {
+                                            showLockedUnlockDialog = true
+                                        } else {
+                                            onUpdateSession(session.copy(isLocked = false))
+                                            ActivityLogger.log(
+                                                context = context,
+                                                category = LogCategory.ATTENDANCE,
+                                                action = "Attendance Unlocked",
+                                                details = "Admin unlocked attendance edits for week",
+                                                session = session
+                                            )
+                                            Toast.makeText(context, "Attendance unlocked", Toast.LENGTH_SHORT).show()
+                                        }
                                     } else {
-                                        onUpdateSession(session.copy(isLocked = false))
+                                        onUpdateSession(session.copy(isLocked = true))
                                         ActivityLogger.log(
                                             context = context,
                                             category = LogCategory.ATTENDANCE,
-                                            action = "Attendance Unlocked",
-                                            details = "Admin unlocked attendance edits for week",
+                                            action = "Attendance Locked",
+                                            details = "Admin locked attendance edits for week",
                                             session = session
                                         )
-                                        Toast.makeText(context, "Attendance unlocked", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Attendance locked", Toast.LENGTH_SHORT).show()
                                     }
-                                } else {
-                                    onUpdateSession(session.copy(isLocked = true))
-                                    ActivityLogger.log(
-                                        context = context,
-                                        category = LogCategory.ATTENDANCE,
-                                        action = "Attendance Locked",
-                                        details = "Admin locked attendance edits for week",
-                                        session = session
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAttendanceLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                        contentDescription = null,
+                                        tint = lockPillFg,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    Toast.makeText(context, "Attendance locked", Toast.LENGTH_SHORT).show()
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isAttendanceLocked) "LOCKED" else "UNLOCKED",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = lockPillFg
+                                    )
                                 }
                             }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+
+                            Surface(
+                                color = finalPillBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, finalPillFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.clickable {
+                                    AppHaptics.performHaptic(context)
+                                    coroutineScope.launch {
+                                        val file = withContext(Dispatchers.IO) {
+                                            PdfGenerator.generateFinalizedBundlePdf(context, session, entries)
+                                        }
+                                        ActivityLogger.log(
+                                            context = context,
+                                            category = LogCategory.SETTINGS_EXPORT,
+                                            action = "Finalized Bundle PDF Generated",
+                                            details = "Generated combined Cover Letter + Bill + Attendance PDF (${entries.size} staff)",
+                                            session = session
+                                        )
+                                        PdfGenerator.openPdfInExternalViewer(context, file)
+                                    }
+                                }
                             ) {
-                                Icon(
-                                    imageVector = if (isAttendanceLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                    contentDescription = null,
-                                    tint = lockPillFg,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isAttendanceLocked) "LOCKED" else "UNLOCKED",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = lockPillFg
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Finalized",
+                                        tint = finalPillFg,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "FINALIZED",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = finalPillFg
+                                    )
+                                }
                             }
                         }
                     }

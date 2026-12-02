@@ -2,7 +2,6 @@ package com.uom.vvdmc.ntsc.pdf
 
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
@@ -12,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import android.os.Build
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.uom.vvdmc.ntsc.R
@@ -709,9 +709,8 @@ object PdfGenerator {
 
         canvas.drawText(config.referenceNo, 40f, 154f, textPaint)
         val dateText = if (config.outwardDate.isNotBlank()) "Date – ${config.outwardDate}" else "Date –"
-        textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(dateText, 555f, 154f, textPaint)
         textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(dateText, 440f, 154f, textPaint)
 
         // Helper for Devanagari text
         val devanagariPaint = android.text.TextPaint().apply {

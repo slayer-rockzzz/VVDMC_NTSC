@@ -144,57 +144,207 @@ fun PaymentBillScreen(
 
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            AppHaptics.performHaptic(context)
-                            onOpenMenu()
-                        }
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (pendingAppealsCount + unreadHelpdeskCount > 0) {
-                                    Badge()
-                                }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CenterAlignedTopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                AppHaptics.performHaptic(context)
+                                onOpenMenu()
                             }
                         ) {
-                            Icon(Icons.Default.Menu, contentDescription = "Open Menu")
+                            BadgedBox(
+                                badge = {
+                                    if (pendingAppealsCount + unreadHelpdeskCount > 0) {
+                                        Badge()
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Menu, contentDescription = "Open Menu")
+                            }
                         }
-                    }
-                },
-                title = {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            AppHaptics.performHaptic(context)
-                            showSessionManagerDialog = true
+                    },
+                    title = {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable {
+                                AppHaptics.performHaptic(context)
+                                showSessionManagerDialog = true
+                            }
+                        ) {
+                            Text(
+                                text = "Non-Teaching Staff Bill",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "${IndianTimeHelper.formatSessionWeekRange(session)} ▾",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                textAlign = TextAlign.Center
+                            )
                         }
-                    ) {
-                        Text(
-                            text = "Non-Teaching Staff Bill",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "${IndianTimeHelper.formatSessionWeekRange(session)} ▾",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                },
-                actions = {
-                    // All options removed from header as requested!
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    },
+                    actions = {},
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 )
-            )
+
+                val paidChipBg = if (session.isPaid) {
+                    if (isDark) Color(0xFF143320) else Color(0xFFE8F5E9)
+                } else {
+                    if (isDark) Color(0xFF3E2723) else Color(0xFFFFF3E0)
+                }
+                val paidChipFg = if (session.isPaid) {
+                    if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                } else {
+                    if (isDark) Color(0xFFFFB74D) else Color(0xFFE65100)
+                }
+                val hasCustomRate = session.dailyPayRate != null && session.dailyPayRate > 0.0
+                val rateChipBg = if (hasCustomRate) {
+                    if (isDark) Color(0xFF1E264D) else Color(0xFFE8EAF6)
+                } else {
+                    if (isDark) Color(0xFF103532) else Color(0xFFE0F2F1)
+                }
+                val rateChipFg = if (hasCustomRate) {
+                    if (isDark) Color(0xFF9FA8DA) else Color(0xFF283593)
+                } else {
+                    if (isDark) Color(0xFF80CBC4) else Color(0xFF00695C)
+                }
+                val finalPillBg = if (isDark) Color(0xFF0D2B4E) else Color(0xFFE3F2FD)
+                val finalPillFg = if (isDark) Color(0xFF64B5F6) else Color(0xFF1565C0)
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = paidChipBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, paidChipFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.clickable {
+                                    AppHaptics.performHaptic(context)
+                                    onToggleSessionPaidStatus?.invoke(session.id, !session.isPaid)
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (session.isPaid) Icons.Default.CheckCircle else Icons.Default.Pending,
+                                        contentDescription = null,
+                                        tint = paidChipFg,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (session.isPaid) "PAID WEEK" else "UNPAID WEEK",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = paidChipFg
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = rateChipBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, rateChipFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.clickable {
+                                    AppHaptics.performHaptic(context)
+                                    showDailyRateDialog = true
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Change daily pay rate",
+                                        tint = rateChipFg,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (hasCustomRate) {
+                                            "₹$displayCommonRate/DAY *"
+                                        } else {
+                                            "₹$displayCommonRate/DAY"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = rateChipFg
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = finalPillBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, finalPillFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.clickable {
+                                    AppHaptics.performHaptic(context)
+                                    coroutineScope.launch {
+                                        val file = withContext(Dispatchers.IO) {
+                                            PdfGenerator.generateFinalizedBundlePdf(context, session, entries)
+                                        }
+                                        ActivityLogger.log(
+                                            context = context,
+                                            category = LogCategory.SETTINGS_EXPORT,
+                                            action = "Finalized Bundle PDF Generated",
+                                            details = "Generated combined Cover Letter + Bill + Attendance PDF (${entries.size} staff)",
+                                            session = session
+                                        )
+                                        PdfGenerator.openPdfInExternalViewer(context, file)
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Finalized",
+                                        tint = finalPillFg,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "FINALIZED",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = finalPillFg
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         },
         modifier = modifier
     ) { innerPadding ->
@@ -378,99 +528,6 @@ fun PaymentBillScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Admin Paid / Unpaid Status + This Week's Daily Pay Rate Toggle Chips
-                    val paidChipBg = if (session.isPaid) {
-                        if (isDark) Color(0xFF143320) else Color(0xFFE8F5E9)
-                    } else {
-                        if (isDark) Color(0xFF3E2723) else Color(0xFFFFF3E0)
-                    }
-                    val paidChipFg = if (session.isPaid) {
-                        if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-                    } else {
-                        if (isDark) Color(0xFFFFB74D) else Color(0xFFE65100)
-                    }
-                    val hasCustomRate = session.dailyPayRate != null && session.dailyPayRate > 0.0
-                    val rateChipBg = if (hasCustomRate) {
-                        if (isDark) Color(0xFF1E264D) else Color(0xFFE8EAF6)
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                    }
-                    val rateChipFg = if (hasCustomRate) {
-                        if (isDark) Color(0xFF9FA8DA) else Color(0xFF283593)
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = paidChipBg,
-                            modifier = Modifier.clickable {
-                                AppHaptics.performHaptic(context)
-                                onToggleSessionPaidStatus?.invoke(session.id, !session.isPaid)
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (session.isPaid) Icons.Default.CheckCircle else Icons.Default.Pending,
-                                    contentDescription = null,
-                                    tint = paidChipFg,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (session.isPaid) "PAID WEEK" else "UNPAID WEEK",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    color = paidChipFg
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = rateChipBg,
-                            border = BorderStroke(1.dp, rateChipFg.copy(alpha = 0.35f)),
-                            modifier = Modifier.clickable {
-                                AppHaptics.performHaptic(context)
-                                showDailyRateDialog = true
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Change daily pay rate",
-                                    tint = rateChipFg,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (hasCustomRate) {
-                                        "Daily Pay: ₹$displayCommonRate (Custom)"
-                                    } else {
-                                        "Daily Pay: ₹$displayCommonRate/day"
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    color = rateChipFg
-                                )
-                            }
-                        }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
