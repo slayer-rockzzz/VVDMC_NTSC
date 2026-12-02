@@ -658,5 +658,82 @@ class StaffModelTest {
         assertEquals(10304L, fallbackParsed.versionCode)
         assertEquals("Added dark mode polish", fallbackParsed.releaseNotes)
     }
+
+    @Test
+    fun testCrossYearWeekDayNamesAndTwoSundayFix() {
+        val crossYearDates = listOf("30", "31", "01", "02", "03", "04", "05")
+        val expectedDays = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
+        // 30 Dec 2024 - 05 Jan 2025 has monthYear = "JANUARY 2025"
+        val derived = IndianTimeHelper.deriveDayNames(crossYearDates, "JANUARY 2025")
+        assertEquals(expectedDays, derived)
+        assertEquals(1, derived.count { it == "SUN" })
+
+        // January 2025 week picker should include "30 Dec - 05 Jan 2025"
+        val jan2025Weeks = IndianTimeHelper.getWeeksForMonthAndYear(0, 2025)
+        assertTrue(jan2025Weeks.any { it.dateColumns == crossYearDates && it.dayNames == expectedDays })
+
+        // Auto-repair legacy corrupted dayNames where Jan 30..Feb 05 shifted day names so 02 became SUN
+        val legacyCorrupted = listOf("THU", "FRI", "SAT", "SUN", "MON", "TUE", "WED")
+        val (repaired, wasRepaired) = IndianTimeHelper.repairSessionDayNames(
+            dates = crossYearDates,
+            storedDayNames = legacyCorrupted,
+            monthYear = "JANUARY 2025",
+            sundayDate = "05"
+        )
+        assertTrue(wasRepaired)
+        assertEquals(expectedDays, repaired)
+
+        // Already valid dayNames need no repair
+        val (unchanged, notRepaired) = IndianTimeHelper.repairSessionDayNames(
+            dates = crossYearDates,
+            storedDayNames = expectedDays,
+            monthYear = "JANUARY 2025",
+            sundayDate = "05"
+        )
+        assertFalse(notRepaired)
+        assertEquals(expectedDays, unchanged)
+    }
+
+    @Test
+    fun testSessionTimelineGapDetection() {
+        // Week A: 30 Dec - 05 Jan 2025 (Mon 2024-12-30)
+        val weekA = AttendanceSession(
+            id = 1L,
+            dateColumns = listOf("30", "31", "01", "02", "03", "04", "05"),
+            monthYear = "JANUARY 2025",
+            sundayDate = "05",
+            dailyPayRate = 500.0
+        )
+        // Skip 06-12 Jan and 13-19 Jan (2 missing in-between weeks)
+        // Week D: 20 Jan - 26 Jan 2025 (Mon 2025-01-20)
+        val weekD = AttendanceSession(
+            id = 2L,
+            dateColumns = listOf("20", "21", "22", "23", "24", "25", "26"),
+            monthYear = "JANUARY 2025",
+            sundayDate = "26",
+            dailyPayRate = 600.0
+        )
+
+        val timeline = IndianTimeHelper.buildSessionTimelineWithGaps(listOf(weekA, weekD))
+        // Newest-first: Week D -> Missing(13-19 Jan) -> Missing(06-12 Jan) -> Week A
+        assertEquals(4, timeline.size)
+
+        val first = timeline[0] as IndianTimeHelper.SessionTimelineItem.Existing
+        assertEquals(2L, first.session.id)
+        assertEquals(2025, first.year)
+
+        val gapNewer = timeline[1] as IndianTimeHelper.SessionTimelineItem.MissingGap
+        assertEquals(listOf("13", "14", "15", "16", "17", "18", "19"), gapNewer.weekInfo.dateColumns)
+        assertEquals(500.0, gapNewer.suggestedDailyPayRate ?: 0.0, 0.001)
+
+        val gapOlder = timeline[2] as IndianTimeHelper.SessionTimelineItem.MissingGap
+        assertEquals(listOf("06", "07", "08", "09", "10", "11", "12"), gapOlder.weekInfo.dateColumns)
+
+        val last = timeline[3] as IndianTimeHelper.SessionTimelineItem.Existing
+        assertEquals(1L, last.session.id)
+        assertEquals(2025, last.year)
+    }
 }
+
 

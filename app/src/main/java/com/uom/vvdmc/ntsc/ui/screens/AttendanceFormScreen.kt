@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,24 +24,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Warning
@@ -69,7 +61,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,23 +68,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.tooling.preview.Preview
 import com.uom.vvdmc.ntsc.data.db.StaffDatabase
 import com.uom.vvdmc.ntsc.data.model.AttendanceSession
 import com.uom.vvdmc.ntsc.data.model.Employee
@@ -103,15 +88,18 @@ import com.uom.vvdmc.ntsc.pdf.PdfGenerator
 import com.uom.vvdmc.ntsc.ui.components.AttendanceTableView
 import com.uom.vvdmc.ntsc.ui.components.EmployeeAvatar
 import com.uom.vvdmc.ntsc.ui.components.EmployeeDialog
-import com.uom.vvdmc.ntsc.ui.components.PdfPreviewDialog
 import com.uom.vvdmc.ntsc.ui.components.SessionEditDialog
 import com.uom.vvdmc.ntsc.ui.components.SessionManagerDialog
 import com.uom.vvdmc.ntsc.ui.theme.LiquidGlassColors
+import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.ui.theme.NonTeachingStaffChangesTheme
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.FirebaseSyncManager
 import com.uom.vvdmc.ntsc.util.IndianTimeHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,6 +115,7 @@ fun AttendanceFormScreen(
     session: AttendanceSession,
     sessions: List<AttendanceSession> = emptyList(),
     entries: List<StaffAttendanceEntry>,
+    allSessionEntries: Map<Long, List<StaffAttendanceEntry>> = emptyMap(),
     allEmployees: List<Employee> = emptyList(),
     onSelectSession: (AttendanceSession) -> Unit = {},
     onCreateNewSession: (AttendanceSession) -> Unit = {},
@@ -1184,6 +1173,7 @@ fun AttendanceFormScreen(
         SessionManagerDialog(
             sessions = sessions,
             currentSessionId = session.id,
+            allSessionEntries = allSessionEntries,
             onSelectSession = onSelectSession,
             onCreateNewSession = onCreateNewSession,
             onDeleteSession = onDeleteSession,

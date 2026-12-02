@@ -485,10 +485,27 @@ class StaffDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
                 }
 
                 val monthYear = it.getString(it.getColumnIndexOrThrow(COL_SESS_MONTH_YEAR))
-                val resolvedDayNames = if (days.size == dates.size && days.isNotEmpty()) {
-                    days
-                } else {
-                    IndianTimeHelper.deriveDayNames(dates, monthYear)
+                val storedSundayDate = it.getString(it.getColumnIndexOrThrow(COL_SESS_SUNDAY_DATE))
+                val (resolvedDayNames, wasRepaired) = IndianTimeHelper.repairSessionDayNames(
+                    dates = dates,
+                    storedDayNames = days,
+                    monthYear = monthYear,
+                    sundayDate = storedSundayDate
+                )
+                val sessId = it.getLong(it.getColumnIndexOrThrow(COL_SESS_ID))
+                val resolvedSundayDate = if (wasRepaired && resolvedDayNames.size == dates.size) {
+                    val sunIdx = resolvedDayNames.indexOfFirst { d -> d.equals("SUN", ignoreCase = true) }
+                    if (sunIdx in dates.indices) dates[sunIdx] else storedSundayDate
+                } else storedSundayDate
+
+                if (wasRepaired && resolvedDayNames.isNotEmpty()) {
+                    try {
+                        val fixCv = ContentValues().apply {
+                            put(COL_SESS_DAY_NAMES, JSONArray(resolvedDayNames).toString())
+                            put(COL_SESS_SUNDAY_DATE, resolvedSundayDate)
+                        }
+                        writableDatabase.update(TABLE_SESSIONS, fixCv, "$COL_SESS_ID = ?", arrayOf(sessId.toString()))
+                    } catch (_: Exception) {}
                 }
 
                 val isPaidColIdx = it.getColumnIndex(COL_SESS_IS_PAID)
@@ -522,12 +539,12 @@ class StaffDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
 
                 list.add(
                     AttendanceSession(
-                        id = it.getLong(it.getColumnIndexOrThrow(COL_SESS_ID)),
+                        id = sessId,
                         title = it.getString(it.getColumnIndexOrThrow(COL_SESS_TITLE)),
                         monthYear = monthYear,
                         dateColumns = dates,
                         dayNames = resolvedDayNames,
-                        sundayDate = it.getString(it.getColumnIndexOrThrow(COL_SESS_SUNDAY_DATE)),
+                        sundayDate = resolvedSundayDate,
                         holidayDates = holidayDates,
                         createdAt = it.getLong(it.getColumnIndexOrThrow(COL_SESS_CREATED_AT)),
                         isPaid = isPaid,

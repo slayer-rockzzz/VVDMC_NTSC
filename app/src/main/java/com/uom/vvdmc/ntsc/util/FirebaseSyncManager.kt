@@ -487,6 +487,16 @@ object FirebaseSyncManager {
                                 val dateCols = (doc.get("dateColumns") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
                                 val dayNames = (doc.get("dayNames") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
                                 val sundayDate = doc.getString("sundayDate") ?: ""
+                                val (repairedDays, wasRepaired) = IndianTimeHelper.repairSessionDayNames(
+                                    dates = dateCols,
+                                    storedDayNames = dayNames,
+                                    monthYear = monthYear,
+                                    sundayDate = sundayDate
+                                )
+                                val resolvedSunday = if (wasRepaired && repairedDays.size == dateCols.size) {
+                                    val sunIdx = repairedDays.indexOfFirst { d -> d.equals("SUN", ignoreCase = true) }
+                                    if (sunIdx in dateCols.indices) dateCols[sunIdx] else sundayDate
+                                } else sundayDate
                                 val holidayDates = (doc.get("holidayDates") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
                                 val createdAt = (doc.get("createdAt") as? Number)?.toLong() ?: System.currentTimeMillis()
                                 val isPaid = doc.getBoolean("isPaid") ?: false
@@ -499,8 +509,8 @@ object FirebaseSyncManager {
                                     title = title,
                                     monthYear = monthYear,
                                     dateColumns = dateCols,
-                                    dayNames = dayNames,
-                                    sundayDate = sundayDate,
+                                    dayNames = repairedDays,
+                                    sundayDate = resolvedSunday,
                                     holidayDates = holidayDates,
                                     createdAt = createdAt,
                                     isPaid = isPaid,

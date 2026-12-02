@@ -5,11 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Pending
 import androidx.compose.foundation.horizontalScroll
-import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,16 +27,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
@@ -64,7 +61,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,10 +68,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,14 +83,18 @@ import com.uom.vvdmc.ntsc.data.model.CollegeProfile
 import com.uom.vvdmc.ntsc.data.model.LogCategory
 import com.uom.vvdmc.ntsc.data.model.StaffAttendanceEntry
 import com.uom.vvdmc.ntsc.pdf.PdfGenerator
-import com.uom.vvdmc.ntsc.ui.components.PdfPreviewDialog
 import com.uom.vvdmc.ntsc.ui.components.SessionManagerDialog
 import com.uom.vvdmc.ntsc.ui.theme.LiquidGlassColors
+import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.CollegeProfileManager
+import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
 import com.uom.vvdmc.ntsc.util.IndianNumberToWordsHelper
 import com.uom.vvdmc.ntsc.util.IndianTimeHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -114,6 +110,7 @@ fun PaymentBillScreen(
     session: AttendanceSession,
     sessions: List<AttendanceSession> = emptyList(),
     entries: List<StaffAttendanceEntry>,
+    allSessionEntries: Map<Long, List<StaffAttendanceEntry>> = emptyMap(),
     onSelectSession: (AttendanceSession) -> Unit = {},
     onCreateNewSession: (AttendanceSession) -> Unit = {},
     onDeleteSession: (Long) -> Unit = {},
@@ -928,6 +925,7 @@ fun PaymentBillScreen(
         SessionManagerDialog(
             sessions = sessions,
             currentSessionId = session.id,
+            allSessionEntries = allSessionEntries,
             onSelectSession = onSelectSession,
             onCreateNewSession = onCreateNewSession,
             onDeleteSession = onDeleteSession,

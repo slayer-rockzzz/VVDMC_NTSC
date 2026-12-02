@@ -102,44 +102,81 @@ object IndianTimeHelper {
         return getWeekInfoFromCalendar(cal)
     }
 
+    sealed class SessionTimelineItem {
+        data class Existing(
+            val session: AttendanceSession,
+            val mondayKey: String,
+            val year: Int
+        ) : SessionTimelineItem()
+
+        data class MissingGap(
+            val weekInfo: AutoWeekInfo,
+            val mondayKey: String,
+            val year: Int,
+            val suggestedDailyPayRate: Double?
+        ) : SessionTimelineItem()
+    }
+
     /**
-     * Parses the exact starting Monday date from an existing session
+     * Parses the exact starting Monday date from an existing session (normalized to 00:00:00 IST)
      */
     fun parseMondayFromSession(session: AttendanceSession): Calendar? {
         val baseFmt = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).apply { timeZone = IST }
         return try {
             val baseDate = baseFmt.parse(session.monthYear) ?: return null
-            val cal = Calendar.getInstance(IST)
-            cal.time = baseDate
-            val firstDateNum = session.dateColumns.firstOrNull()?.toIntOrNull() ?: 1
+            val firstDateNum = session.dateColumns.firstOrNull()?.trim()?.toIntOrNull() ?: 1
 
-            // 1. Check if firstDateNum in this monthYear is a Monday
-            cal.set(Calendar.DAY_OF_MONTH, firstDateNum)
-            if (cal.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) {
-                return cal
+            fun makeCal(monthOffset: Int): Calendar? {
+                val c = Calendar.getInstance(IST).apply {
+                    time = baseDate
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    add(Calendar.MONTH, monthOffset)
+                    set(Calendar.DAY_OF_MONTH, firstDateNum)
+                }
+                return if (c.get(Calendar.DAY_OF_MONTH) == firstDateNum) c else null
             }
 
-            // 2. Check if firstDateNum belongs to previous month (crossover week e.g. 26..31 Oct in Nov)
-            val prevCal = cal.clone() as Calendar
-            prevCal.add(Calendar.MONTH, -1)
-            prevCal.set(Calendar.DAY_OF_MONTH, firstDateNum)
-            if (prevCal.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) {
-                return prevCal
+            // Prefer exact Monday match; for cross-month weeks check baseMonth-1 first when dates wrap around
+            val hasRollover = hasMonthRollover(session.dateColumns)
+            val offsetsToTry = if (hasRollover) listOf(-1, 0, 1) else listOf(0, -1, 1)
+
+            for (offset in offsetsToTry) {
+                val cand = makeCal(offset) ?: continue
+                if (cand.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) {
+                    return cand
+                }
             }
 
-            // 3. Check if firstDateNum belongs to next month
-            val nextCal = cal.clone() as Calendar
-            nextCal.add(Calendar.MONTH, 1)
-            nextCal.set(Calendar.DAY_OF_MONTH, firstDateNum)
-            if (nextCal.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) {
-                return nextCal
+            // Fallback: align to Monday of base month
+            val cal = Calendar.getInstance(IST).apply {
+                time = baseDate
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                firstDayOfWeek = Calendar.MONDAY
+                set(Calendar.DAY_OF_MONTH, firstDateNum)
+                set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
             }
-
-            cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
             cal
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun hasMonthRollover(dates: List<String>): Boolean {
+        var prev = -1
+        for (d in dates) {
+            val num = d.trim().toIntOrNull() ?: continue
+            if (prev != -1 && num < prev) return true
+            prev = num
+        }
+        return false
     }
 
     /**
@@ -276,27 +313,36 @@ object IndianTimeHelper {
     }
 
     /**
-     * Finds all weeks falling within a specified month index (0..11) and year (e.g. 2014..2035)
+     * Finds all weeks touching a specified month index (0..11) and year (e.g. 2014..2035)
      */
     fun getWeeksForMonthAndYear(monthIndex: Int, year: Int): List<AutoWeekInfo> {
         val list = mutableListOf<AutoWeekInfo>()
-        val cal = Calendar.getInstance(IST)
-        cal.set(Calendar.YEAR, year)
-        cal.set(Calendar.MONTH, monthIndex)
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-
-        cal.firstDayOfWeek = Calendar.MONDAY
+        val cal = Calendar.getInstance(IST).apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthIndex)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            firstDayOfWeek = Calendar.MONDAY
+        }
         while (cal.get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) {
             cal.add(Calendar.DAY_OF_MONTH, -1)
         }
 
         for (w in 0 until 6) {
-            val weekInfo = getWeekInfoFromCalendar(cal)
-            val hasDayInMonth = weekInfo.dateColumns.any { _ ->
-                cal.get(Calendar.MONTH) == monthIndex && cal.get(Calendar.YEAR) == year
+            val dayCheck = cal.clone() as Calendar
+            var hasDayInMonth = false
+            for (d in 0 until 7) {
+                if (dayCheck.get(Calendar.MONTH) == monthIndex && dayCheck.get(Calendar.YEAR) == year) {
+                    hasDayInMonth = true
+                    break
+                }
+                dayCheck.add(Calendar.DAY_OF_MONTH, 1)
             }
             if (hasDayInMonth) {
-                list.add(weekInfo)
+                list.add(getWeekInfoFromCalendar(cal))
             }
             cal.add(Calendar.DAY_OF_MONTH, 7)
             if (cal.get(Calendar.YEAR) > year || (cal.get(Calendar.YEAR) == year && cal.get(Calendar.MONTH) > monthIndex)) {
@@ -307,41 +353,180 @@ object IndianTimeHelper {
     }
 
     /**
-     * Derives day names for any date list given a month/year (e.g. "OCTOBER 2026" or "NOVEMBER 2026")
+     * Derives day names for any date list given a month/year (e.g. "JANUARY 2025" or "OCTOBER 2026").
+     * Correctly handles cross-month/cross-year weeks whether [monthYear] represents the end month
+     * (standard format like "JANUARY 2025" for 30 Dec - 05 Jan) or the start month.
      */
     fun deriveDayNames(dates: List<String>, monthYear: String): List<String> {
-        val list = mutableListOf<String>()
+        if (dates.isEmpty()) return emptyList()
         val dayFmt = SimpleDateFormat("EEE", Locale.ENGLISH).apply { timeZone = IST }
         val baseFmt = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).apply { timeZone = IST }
+        val baseDate = try {
+            baseFmt.parse(monthYear.trim())
+        } catch (_: Exception) {
+            null
+        }
 
-        var monthOffset = 0
-        var prevDateNum = -1
+        fun resolveWithStartOffset(startMonthOffset: Int): Pair<List<String>, Int>? {
+            if (baseDate == null) return null
+            var monthOffset = startMonthOffset
+            var prevDateNum = -1
+            var prevCal: Calendar? = null
+            val result = mutableListOf<String>()
+            var consecutiveValid = true
 
-        for (d in dates) {
-            val num = d.trim().toIntOrNull()
-            if (num != null) {
+            for (d in dates) {
+                val num = d.trim().toIntOrNull() ?: return null
                 if (prevDateNum != -1 && num < prevDateNum) {
                     monthOffset++
                 }
                 prevDateNum = num
 
-                try {
-                    val baseDate = baseFmt.parse(monthYear)
-                    if (baseDate != null) {
-                        val cal = Calendar.getInstance(IST)
-                        cal.time = baseDate
-                        cal.add(Calendar.MONTH, monthOffset)
-                        cal.set(Calendar.DAY_OF_MONTH, num)
-                        list.add(dayFmt.format(cal.time).uppercase())
-                        continue
+                val cal = Calendar.getInstance(IST).apply {
+                    time = baseDate
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    add(Calendar.MONTH, monthOffset)
+                    set(Calendar.DAY_OF_MONTH, num)
+                }
+                if (cal.get(Calendar.DAY_OF_MONTH) != num) {
+                    consecutiveValid = false
+                }
+                val expectedPrev = prevCal
+                if (expectedPrev != null) {
+                    val nextDay = (expectedPrev.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }
+                    if (nextDay.get(Calendar.YEAR) != cal.get(Calendar.YEAR) ||
+                        nextDay.get(Calendar.DAY_OF_YEAR) != cal.get(Calendar.DAY_OF_YEAR)
+                    ) {
+                        consecutiveValid = false
                     }
-                } catch (_: Exception) {}
+                }
+                prevCal = cal
+                result.add(dayFmt.format(cal.time).uppercase())
             }
 
-            val fallback = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
-            list.add(if (list.size < fallback.size) fallback[list.size] else "")
+            if (!consecutiveValid) return null
+            var score = 0
+            if (result.size == 7 && result.first() == "MON" && result.last() == "SUN") score += 10
+            if (result.lastOrNull() == "SUN") score += 2
+            if (startMonthOffset == -1) score += 1
+            return result to score
         }
-        return list
+
+        if (baseDate != null) {
+            val rollover = hasMonthRollover(dates)
+            val candidates = if (rollover) listOf(-1, 0) else listOf(0)
+            val best = candidates.mapNotNull { resolveWithStartOffset(it) }
+                .maxByOrNull { it.second }
+            if (best != null) {
+                return best.first
+            }
+        }
+
+        val fallback = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+        return dates.indices.map { idx -> fallback.getOrElse(idx) { "" } }
+    }
+
+    /**
+     * Repairs stale or misaligned dayNames (for example from legacy cross-year weeks where two SUNs appeared).
+     * Returns Pair(repairedDayNames, wasRepaired).
+     */
+    fun repairSessionDayNames(
+        dates: List<String>,
+        storedDayNames: List<String>,
+        monthYear: String,
+        sundayDate: String
+    ): Pair<List<String>, Boolean> {
+        if (dates.isEmpty()) return storedDayNames to false
+        val derived = deriveDayNames(dates, monthYear)
+        if (storedDayNames.size != dates.size || storedDayNames.isEmpty()) {
+            return derived to true
+        }
+        val sunCount = storedDayNames.count { it.equals("SUN", ignoreCase = true) }
+        val sundayIdx = dates.indexOf(sundayDate)
+        val storedSundayMatches = sundayIdx == -1 || storedDayNames.getOrNull(sundayIdx).equals("SUN", ignoreCase = true)
+        val derivedMatchesMonToSun = derived.size == 7 && derived.first() == "MON" && derived.last() == "SUN"
+
+        if (sunCount != 1 || !storedSundayMatches || (derivedMatchesMonToSun && storedDayNames != derived)) {
+            return derived to true
+        }
+        return storedDayNames to false
+    }
+
+    /**
+     * Builds a chronological (newest-first) timeline of saved weeks, inserting [SessionTimelineItem.MissingGap]
+     * entries wherever calendar weeks are missing between saved records.
+     */
+    fun buildSessionTimelineWithGaps(sessions: List<AttendanceSession>): List<SessionTimelineItem> {
+        if (sessions.isEmpty()) return emptyList()
+
+        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = IST }
+        val parsedEntries = sessions.map { sess ->
+            val monday = parseMondayFromSession(sess)
+            val key = if (monday != null) keyFmt.format(monday.time) else "id_${sess.id}"
+            val year = monday?.let {
+                (it.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 6) }.get(Calendar.YEAR)
+            }
+                ?: Regex("""(\d{4})""").find(sess.monthYear)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Calendar.getInstance(IST).get(Calendar.YEAR)
+            Triple(sess, monday, key to year)
+        }.sortedWith(
+            compareByDescending<Triple<AttendanceSession, Calendar?, Pair<String, Int>>> { (sess, mon, _) ->
+                mon?.timeInMillis ?: getSessionCalendarTimestamp(sess)
+            }.thenByDescending { it.first.id }
+        )
+
+        val existingMondayKeys = parsedEntries.mapNotNull { (_, mon, keyYear) ->
+            if (mon != null) keyYear.first else null
+        }.toSet()
+
+        val timeline = mutableListOf<SessionTimelineItem>()
+        val maxGapWeeksToExpand = 156 // Up to 3 years safety cap
+
+        for (idx in parsedEntries.indices) {
+            val (sess, mondayCal, keyYear) = parsedEntries[idx]
+            val (mondayKey, year) = keyYear
+            timeline.add(
+                SessionTimelineItem.Existing(
+                    session = sess,
+                    mondayKey = mondayKey,
+                    year = year
+                )
+            )
+
+            // Look ahead to next (older) saved session and insert any missing Mondays between them
+            if (idx + 1 < parsedEntries.size && mondayCal != null) {
+                val (olderSess, olderMondayCal, _) = parsedEntries[idx + 1]
+                if (olderMondayCal != null && olderMondayCal.timeInMillis < mondayCal.timeInMillis) {
+                    val cursor = (mondayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, -7) }
+                    var safety = 0
+                    val suggestedRate = olderSess.dailyPayRate ?: sess.dailyPayRate
+                    while (cursor.timeInMillis > olderMondayCal.timeInMillis && safety < maxGapWeeksToExpand) {
+                        val gapKey = keyFmt.format(cursor.time)
+                        if (gapKey !in existingMondayKeys) {
+                            val gapInfo = getWeekInfoFromCalendar(cursor)
+                            val sundayYear = (cursor.clone() as Calendar).apply {
+                                add(Calendar.DAY_OF_MONTH, 6)
+                            }.get(Calendar.YEAR)
+                            timeline.add(
+                                SessionTimelineItem.MissingGap(
+                                    weekInfo = gapInfo,
+                                    mondayKey = gapKey,
+                                    year = sundayYear,
+                                    suggestedDailyPayRate = suggestedRate
+                                )
+                            )
+                        }
+                        cursor.add(Calendar.DAY_OF_MONTH, -7)
+                        safety++
+                    }
+                }
+            }
+        }
+        return timeline
     }
 
     /**

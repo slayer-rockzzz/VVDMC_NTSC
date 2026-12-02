@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,9 +43,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,12 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,16 +73,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.uom.vvdmc.ntsc.R
 import com.uom.vvdmc.ntsc.data.model.AttendanceSession
-import com.uom.vvdmc.ntsc.data.model.LetterHeadConfig
+import com.uom.vvdmc.ntsc.data.model.Employee
+import com.uom.vvdmc.ntsc.data.model.LogCategory
 import com.uom.vvdmc.ntsc.data.model.StaffAttendanceEntry
 import com.uom.vvdmc.ntsc.pdf.PdfGenerator
 import com.uom.vvdmc.ntsc.ui.components.LetterHeadEditDialog
-import com.uom.vvdmc.ntsc.ui.components.PdfPreviewDialog
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
-import com.uom.vvdmc.ntsc.data.model.Employee
-import com.uom.vvdmc.ntsc.data.model.LogCategory
 import com.uom.vvdmc.ntsc.ui.components.SessionManagerDialog
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
@@ -100,6 +96,7 @@ fun LetterHeadScreen(
     session: AttendanceSession,
     sessions: List<AttendanceSession> = emptyList(),
     entries: List<StaffAttendanceEntry>,
+    allSessionEntries: Map<Long, List<StaffAttendanceEntry>> = emptyMap(),
     onSelectSession: (AttendanceSession) -> Unit = {},
     onCreateNewSession: (AttendanceSession) -> Unit = {},
     onDeleteSession: (Long) -> Unit = {},
@@ -656,6 +653,7 @@ fun LetterHeadScreen(
         SessionManagerDialog(
             sessions = sessions,
             currentSessionId = session.id,
+            allSessionEntries = allSessionEntries,
             onSelectSession = { sel ->
                 showSessionManagerDialog = false
                 onSelectSession(sel)

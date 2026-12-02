@@ -3,7 +3,6 @@ package com.uom.vvdmc.ntsc.ui.components
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
-import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import com.uom.vvdmc.ntsc.data.db.StaffDatabase
 import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.util.AppHaptics
@@ -113,9 +113,9 @@ fun ExtrasForGeeksDialog(
                 @Suppress("DEPRECATION")
                 pkgInfo.versionCode.toLong()
             }
-            "${pkgInfo.versionName ?: "1.2.0"} (build $code)"
+            "${pkgInfo.versionName ?: "1.3.0"} (build $code)"
         } catch (_: Exception) {
-            "1.2.0"
+            "1.3.0"
         }
     }
 

@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -16,8 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -43,10 +44,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +55,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -92,18 +92,17 @@ import com.uom.vvdmc.ntsc.ui.theme.NonTeachingStaffChangesTheme
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.AppSettingsManager
+import com.uom.vvdmc.ntsc.util.AppThemeMode
 import com.uom.vvdmc.ntsc.util.AppUpdateManager
 import com.uom.vvdmc.ntsc.util.AttendanceReminderHelper
 import com.uom.vvdmc.ntsc.util.CacheHelper
-import com.uom.vvdmc.ntsc.util.AppThemeMode
-import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
 import com.uom.vvdmc.ntsc.util.CollegeProfileManager
+import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
 import com.uom.vvdmc.ntsc.util.FirebaseSyncManager
 import com.uom.vvdmc.ntsc.util.IndianTimeHelper
 import com.uom.vvdmc.ntsc.util.LetterHeadPreferences
 import com.uom.vvdmc.ntsc.util.PinSecurityHelper
 import com.uom.vvdmc.ntsc.util.UserRoleType
-import androidx.activity.result.ActivityResultLauncher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1074,6 +1073,7 @@ fun MainApp(
                                 session = session,
                                 sessions = allSessions,
                                 entries = attendanceEntries,
+                                allSessionEntries = allSessionEntries,
                                 onSelectSession = { selected ->
                                     session = selected
                                     attendanceEntries = db.getStaffAttendanceForSession(selected.id)
@@ -1148,6 +1148,7 @@ fun MainApp(
                                 session = session,
                                 sessions = allSessions,
                                 entries = attendanceEntries,
+                                allSessionEntries = allSessionEntries,
                                 allEmployees = employees,
                                 pendingAppealsCount = pendingAppeals.size,
                                 onOpenAppealsCenter = { showAppealsCenterDialog = true },
@@ -1424,6 +1425,7 @@ fun MainApp(
                                 session = session,
                                 sessions = allSessions,
                                 entries = attendanceEntries,
+                                allSessionEntries = allSessionEntries,
                                 pendingAppealsCount = pendingAppeals.size,
                                 onOpenAppealsCenter = { showAppealsCenterDialog = true },
                                 unreadHelpdeskCount = adminUnreadHelpdeskCount,

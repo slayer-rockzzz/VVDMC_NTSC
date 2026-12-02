@@ -48,7 +48,7 @@ object AppUpdateManager {
                 pkgInfo.versionCode.toLong()
             }
         } catch (_: Exception) {
-            10200L
+            10300L
         }
     }
 
@@ -56,9 +56,9 @@ object AppUpdateManager {
         return try {
             @Suppress("DEPRECATION")
             val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pkgInfo.versionName ?: "1.2.0"
+            pkgInfo.versionName ?: "1.3.0"
         } catch (_: Exception) {
-            "1.2.0"
+            "1.3.0"
         }
     }
 
