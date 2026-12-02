@@ -360,6 +360,18 @@ class StaffDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
 
     fun insertEmployee(emp: Employee): Long {
         val db = writableDatabase
+        val effectiveOrder = if (emp.displayOrder > 0) {
+            emp.displayOrder
+        } else {
+            val maxCursor = db.rawQuery("SELECT COALESCE(MAX($COL_EMP_ORDER), 0) FROM $TABLE_EMPLOYEES", null)
+            var nextOrder = 1
+            maxCursor.use {
+                if (it.moveToFirst()) {
+                    nextOrder = it.getInt(0) + 1
+                }
+            }
+            nextOrder
+        }
         val cv = ContentValues().apply {
             if (emp.id > 0) {
                 put(COL_EMP_ID, emp.id)
@@ -369,7 +381,7 @@ class StaffDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
             put(COL_EMP_BANK_ACC, emp.bankAccountNo)
             put(COL_EMP_IFSC, emp.ifscCode)
             put(COL_EMP_RATE, emp.perDayRate)
-            put(COL_EMP_ORDER, emp.displayOrder)
+            put(COL_EMP_ORDER, effectiveOrder)
             put(COL_EMP_GENDER, emp.gender.ifBlank { emp.resolvedGender })
             put(COL_EMP_MARATHI_NAME, emp.customMarathiName)
             put(COL_EMP_PASSWORD, emp.password)

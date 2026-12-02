@@ -106,6 +106,8 @@ import com.uom.vvdmc.ntsc.util.UserRoleType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
@@ -413,6 +415,7 @@ fun MainApp(
     var attendanceEntries by remember { mutableStateOf<List<StaffAttendanceEntry>>(emptyList()) }
     var pendingAppeals by remember { mutableStateOf<List<com.uom.vvdmc.ntsc.data.model.PaymentAppealItem>>(emptyList()) }
     var allSessionEntries by remember { mutableStateOf<Map<Long, List<StaffAttendanceEntry>>>(emptyMap()) }
+    val employeeReorderMutex = remember { Mutex() }
 
     val loggedEmployee = remember(employees, loggedEmployeeId) {
         employees.firstOrNull { it.id == loggedEmployeeId }
@@ -1615,18 +1618,24 @@ fun MainApp(
                                     }
                                 },
                                 onReorderEmployees = { reordered ->
-                                    employees = reordered
+                                    val normalized = reordered.mapIndexed { idx, emp ->
+                                        emp.copy(displayOrder = idx + 1)
+                                    }
+                                    employees = normalized
                                     coroutineScope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            db.reorderEmployees(reordered)
-                                            attendanceEntries = db.getStaffAttendanceForSession(session.id)
-                                            FirebaseSyncManager.pushEmployees(reordered)
-                                            ActivityLogger.log(
-                                                context = context,
-                                                category = LogCategory.STAFF,
-                                                action = "Staff Order Updated",
-                                                details = "Reordered ${reordered.size} staff members in directory"
-                                            )
+                                        employeeReorderMutex.withLock {
+                                            val updatedEntries = withContext(Dispatchers.IO) {
+                                                db.reorderEmployees(normalized)
+                                                FirebaseSyncManager.pushEmployees(normalized)
+                                                ActivityLogger.log(
+                                                    context = context,
+                                                    category = LogCategory.STAFF,
+                                                    action = "Staff Order Updated",
+                                                    details = "Reordered ${normalized.size} staff members in directory"
+                                                )
+                                                db.getStaffAttendanceForSession(session.id)
+                                            }
+                                            attendanceEntries = updatedEntries
                                         }
                                     }
                                 },

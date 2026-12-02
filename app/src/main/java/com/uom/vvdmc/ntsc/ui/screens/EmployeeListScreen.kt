@@ -507,8 +507,11 @@ fun EmployeeListScreen(
                                                             AppHaptics.performHaptic(context)
                                                             val reordered = currentList.toMutableList()
                                                             Collections.swap(reordered, index, index - 1)
-                                                            currentList = reordered
-                                                            onReorderEmployees(reordered)
+                                                            val normalized = reordered.mapIndexed { i, item ->
+                                                                item.copy(displayOrder = i + 1)
+                                                            }
+                                                            currentList = normalized
+                                                            onReorderEmployees(normalized)
                                                         }
                                                     },
                                                     enabled = index > 0,
@@ -531,8 +534,11 @@ fun EmployeeListScreen(
                                                             AppHaptics.performHaptic(context)
                                                             val reordered = currentList.toMutableList()
                                                             Collections.swap(reordered, index, index + 1)
-                                                            currentList = reordered
-                                                            onReorderEmployees(reordered)
+                                                            val normalized = reordered.mapIndexed { i, item ->
+                                                                item.copy(displayOrder = i + 1)
+                                                            }
+                                                            currentList = normalized
+                                                            onReorderEmployees(normalized)
                                                         }
                                                     },
                                                     enabled = index < currentList.lastIndex,

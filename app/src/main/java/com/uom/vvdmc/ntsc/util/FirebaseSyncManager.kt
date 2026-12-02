@@ -404,8 +404,9 @@ object FirebaseSyncManager {
                     if (rawList != null && rawList.isNotEmpty()) {
                         scope.launch {
                             try {
-                                val parsedEmployees = rawList.mapNotNull { map ->
+                                val parsedEmployees = rawList.mapIndexedNotNull { idx, map ->
                                     try {
+                                        val rawOrder = (map["displayOrder"] as? Number)?.toInt() ?: 0
                                         Employee(
                                             id = (map["id"] as? Number)?.toLong() ?: 0L,
                                             name = (map["name"] as? String) ?: "",
@@ -413,7 +414,7 @@ object FirebaseSyncManager {
                                             bankAccountNo = (map["bankAccountNo"] as? String) ?: "",
                                             ifscCode = (map["ifscCode"] as? String) ?: "",
                                             perDayRate = (map["perDayRate"] as? Number)?.toDouble() ?: 600.0,
-                                            displayOrder = (map["displayOrder"] as? Number)?.toInt() ?: 0,
+                                            displayOrder = if (rawOrder > 0) rawOrder else (idx + 1),
                                             gender = (map["gender"] as? String) ?: "",
                                             customMarathiName = (map["marathiName"] as? String) ?: "",
                                             password = (map["password"] as? String) ?: "",
@@ -423,7 +424,7 @@ object FirebaseSyncManager {
                                     } catch (_: Exception) {
                                         null
                                     }
-                                }
+                                }.sortedWith(compareBy<Employee> { it.displayOrder }.thenBy { it.id })
                                 if (parsedEmployees.isNotEmpty()) {
                                     db.replaceEmployeesFromCloud(parsedEmployees)
                                     updateSyncSuccess()

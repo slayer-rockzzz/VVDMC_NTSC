@@ -42,8 +42,8 @@ android {
         minSdk = 24
         targetSdk = 37
         // SemVer formula: MAJOR * 10000 + MINOR * 100 + PATCH (e.g. 1.0.0 -> 10000, 1.0.1 -> 10001, 1.1.0 -> 10100)
-        versionCode = 10301
-        versionName = "1.3.1"
+        versionCode = 10302
+        versionName = "1.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
