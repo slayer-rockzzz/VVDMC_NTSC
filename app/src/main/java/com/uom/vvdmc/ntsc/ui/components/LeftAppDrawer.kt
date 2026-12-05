@@ -174,7 +174,7 @@ fun LeftAppDrawer(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "NTSC",
+                                        text = if (userRole == UserRoleType.ADMIN) "NTSC Admin" else "NTSC Staff",
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 20.sp,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -366,21 +366,19 @@ fun LeftAppDrawer(
                             onClick = onClearCache
                         )
 
-                        if (userRole == UserRoleType.EMPLOYEE) {
-                            val pendingUpdate = FirebaseSyncManager.latestAppUpdate
-                                ?.takeIf { it.isNewerThan(drawerVerCode) }
-                            DrawerActionItem(
-                                icon = Icons.Default.SystemUpdate,
-                                label = if (pendingUpdate != null) {
-                                    val verTag = pendingUpdate.versionName.ifBlank { pendingUpdate.versionCode.toString() }
-                                    "Check for Updates (v$verTag ready)"
-                                } else {
-                                    "Check for Updates"
-                                },
-                                onClick = onCheckForUpdates,
-                                tint = if (pendingUpdate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        val pendingUpdate = FirebaseSyncManager.latestAppUpdateForCurrentApp()
+                            ?.takeIf { it.isNewerThan(drawerVerCode) }
+                        DrawerActionItem(
+                            icon = Icons.Default.SystemUpdate,
+                            label = if (pendingUpdate != null) {
+                                val verTag = pendingUpdate.versionName.ifBlank { pendingUpdate.versionCode.toString() }
+                                "Check for Updates (v$verTag ready)"
+                            } else {
+                                "Check for Updates"
+                            },
+                            onClick = onCheckForUpdates,
+                            tint = if (pendingUpdate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
 
                         if (userRole == UserRoleType.ADMIN) {
                             DrawerActionItem(
@@ -400,7 +398,7 @@ fun LeftAppDrawer(
 
                     DrawerActionItem(
                         icon = Icons.AutoMirrored.Filled.ExitToApp,
-                        label = "Sign Out / Switch Account",
+                        label = if (userRole == UserRoleType.ADMIN) "Sign Out" else "Sign Out / Switch Account",
                         onClick = { showLogoutConfirm = true },
                         tint = MaterialTheme.colorScheme.error
                     )

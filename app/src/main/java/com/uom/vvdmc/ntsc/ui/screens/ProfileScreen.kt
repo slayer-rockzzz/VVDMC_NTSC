@@ -5,9 +5,9 @@ import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
-import androidx.core.content.ContextCompat
-import com.uom.vvdmc.ntsc.util.PinSecurityHelper
-import androidx.compose.foundation.background
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,10 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -37,9 +34,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,23 +62,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.uom.vvdmc.ntsc.data.model.Employee
+import com.uom.vvdmc.ntsc.ui.components.EmployeeAvatar
+import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.AppSettingsManager
 import com.uom.vvdmc.ntsc.util.AppThemeMode
+import com.uom.vvdmc.ntsc.util.ImageCompressor
+import com.uom.vvdmc.ntsc.util.PinSecurityHelper
 import com.uom.vvdmc.ntsc.util.UserRoleType
 import java.util.Locale
-
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.material.icons.filled.CameraAlt
-import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
-import com.uom.vvdmc.ntsc.util.ImageCompressor
-import androidx.compose.foundation.BorderStroke
-
-import com.uom.vvdmc.ntsc.ui.components.EmployeeAvatar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -545,7 +534,11 @@ fun ProfileScreen(
             ) {
                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out / Switch Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    text = if (userRole == UserRoleType.ADMIN) "Sign Out" else "Sign Out / Switch Account",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
             }
         }
     }

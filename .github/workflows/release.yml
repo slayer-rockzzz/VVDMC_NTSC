@@ -59,26 +59,36 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :app:testEmployeeDebugUnitTest :app:testAdminDebugUnitTest
 
-      - name: Build signed release APK
-        run: ./gradlew :app:assembleRelease
+      - name: Build signed release APKs (Employee & Admin)
+        run: ./gradlew :app:assembleEmployeeRelease :app:assembleAdminRelease
 
       - name: Extract version info & APK SHA-256
         id: meta
         run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            APK_PATH=$(find app/build/outputs/apk/release app/build/intermediates/apk/release -name "*.apk" 2>/dev/null | head -n 1)
+          EMP_APK_PATH="app/build/outputs/apk/employee/release/app-employee-release.apk"
+          if [ ! -f "$EMP_APK_PATH" ]; then
+            EMP_APK_PATH=$(find app/build/outputs/apk/employee/release app/build/intermediates/apk/employee/release -name "*.apk" 2>/dev/null | head -n 1)
           fi
-          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
-            echo "::error::Release APK not found!"
+          if [ -z "$EMP_APK_PATH" ] || [ ! -f "$EMP_APK_PATH" ]; then
+            echo "::error::Employee release APK not found!"
+            exit 1
+          fi
+
+          ADMIN_APK_PATH="app/build/outputs/apk/admin/release/app-admin-release.apk"
+          if [ ! -f "$ADMIN_APK_PATH" ]; then
+            ADMIN_APK_PATH=$(find app/build/outputs/apk/admin/release app/build/intermediates/apk/admin/release -name "*.apk" 2>/dev/null | head -n 1)
+          fi
+          if [ -z "$ADMIN_APK_PATH" ] || [ ! -f "$ADMIN_APK_PATH" ]; then
+            echo "::error::Admin release APK not found!"
             exit 1
           fi
 
           VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n 1)
           VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/' | head -n 1)
-          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          EMP_SHA256=$(sha256sum "$EMP_APK_PATH" | awk '{print $1}')
+          ADMIN_SHA256=$(sha256sum "$ADMIN_APK_PATH" | awk '{print $1}')
 
           TAG="${{ github.ref_name }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -90,12 +100,13 @@ jobs:
           fi
 
           mkdir -p dist
-          cp "$APK_PATH" "dist/app-release.apk"
+          cp "$EMP_APK_PATH" "dist/ntsc-employee-release.apk"
+          cp "$ADMIN_APK_PATH" "dist/ntsc-admin-release.apk"
 
-          echo "apk_path=dist/app-release.apk" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "emp_sha256=$EMP_SHA256" >> "$GITHUB_OUTPUT"
+          echo "admin_sha256=$ADMIN_SHA256" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -104,13 +115,15 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "NTSC ${{ steps.meta.outputs.tag }} (build ${{ steps.meta.outputs.version_code }})"
           body: |
-            Automated signed release build from GitHub Actions.
+            Automated signed release builds from GitHub Actions.
 
             - **Version Name:** `${{ steps.meta.outputs.version_name }}`
             - **Version Code:** `${{ steps.meta.outputs.version_code }}`
-            - **APK SHA-256:** `${{ steps.meta.outputs.sha256 }}`
+            - **Employee APK SHA-256:** `${{ steps.meta.outputs.emp_sha256 }}`
+            - **Admin APK SHA-256:** `${{ steps.meta.outputs.admin_sha256 }}`
           files: |
-            dist/app-release.apk
+            dist/ntsc-employee-release.apk
+            dist/ntsc-admin-release.apk
 
       - name: Clean up signing files
         if: always()

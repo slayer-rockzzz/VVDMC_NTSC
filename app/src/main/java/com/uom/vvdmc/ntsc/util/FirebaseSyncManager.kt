@@ -12,9 +12,11 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import com.uom.vvdmc.ntsc.BuildConfig
 import com.uom.vvdmc.ntsc.data.db.StaffDatabase
 import com.uom.vvdmc.ntsc.data.model.ActivityLog
 import com.uom.vvdmc.ntsc.data.model.AppUpdateConfig
+import com.uom.vvdmc.ntsc.data.model.AppUpdateTarget
 import com.uom.vvdmc.ntsc.data.model.AttendanceSession
 import com.uom.vvdmc.ntsc.data.model.CollegeProfile
 import com.uom.vvdmc.ntsc.data.model.Employee
@@ -49,7 +51,8 @@ object FirebaseSyncManager {
     private const val DOC_ACTIVE_SESSION = "active_session_config"
     private const val DOC_HELPDESK_CONFIG = "helpdesk_config"
     private const val DOC_SECURITY_CONFIG = "security_config"
-    private const val DOC_APP_UPDATE = "app_update_config"
+    private val DOC_APP_UPDATE_EMPLOYEE = AppUpdateTarget.EMPLOYEE.firestoreDocId
+    private val DOC_APP_UPDATE_ADMIN = AppUpdateTarget.ADMIN.firestoreDocId
     private const val COLLECTION_SESSIONS = "vvdc_sessions"
     private const val COLLECTION_HELPDESK_THREADS = "vvdc_helpdesk_threads"
     private const val COLLECTION_HELPDESK_USAGE = "vvdc_helpdesk_usage"
@@ -108,8 +111,24 @@ object FirebaseSyncManager {
     var helpdeskTodayDateKey by mutableStateOf(HelpdeskConfig.getIstDateKey())
         private set
 
-    var latestAppUpdate by mutableStateOf<AppUpdateConfig?>(null)
+    var latestEmployeeAppUpdate by mutableStateOf<AppUpdateConfig?>(null)
         private set
+
+    var latestAdminAppUpdate by mutableStateOf<AppUpdateConfig?>(null)
+        private set
+
+    val latestAppUpdate: AppUpdateConfig?
+        get() = latestAppUpdateForCurrentApp()
+
+    fun currentAppTarget(): AppUpdateTarget =
+        if (BuildConfig.IS_ADMIN_APP) AppUpdateTarget.ADMIN else AppUpdateTarget.EMPLOYEE
+
+    fun latestAppUpdateFor(target: AppUpdateTarget): AppUpdateConfig? = when (target) {
+        AppUpdateTarget.EMPLOYEE -> latestEmployeeAppUpdate
+        AppUpdateTarget.ADMIN -> latestAdminAppUpdate
+    }
+
+    fun latestAppUpdateForCurrentApp(): AppUpdateConfig? = latestAppUpdateFor(currentAppTarget())
 
     var quotaPtDateKey by mutableStateOf(getPacificDateKey())
         private set
@@ -366,7 +385,8 @@ object FirebaseSyncManager {
     private var helpdeskUsageListener: ListenerRegistration? = null
     private var auditLogsListener: ListenerRegistration? = null
     private var securityConfigListener: ListenerRegistration? = null
-    private var appUpdateListener: ListenerRegistration? = null
+    private var employeeAppUpdateListener: ListenerRegistration? = null
+    private var adminAppUpdateListener: ListenerRegistration? = null
     private var hasLoadedInitialHelpdesk = false
     private val lastNotifiedHelpdeskTs = mutableMapOf<String, Long>()
     private val helpdeskThreadCache = mutableMapOf<String, HelpdeskThread>()
@@ -541,7 +561,7 @@ object FirebaseSyncManager {
                                 } ?: emptyList()
 
                                 val existingLocal = db.getAllSessions().firstOrNull { it.id == id }
-                                if (existingLocal != null && !existingLocal.isPaid && isPaid) {
+                                if (!BuildConfig.IS_ADMIN_APP && existingLocal != null && !existingLocal.isPaid && isPaid) {
                                     AttendanceReminderReceiver().sendPaymentNotification(context, session.title)
                                 }
 
@@ -552,8 +572,8 @@ object FirebaseSyncManager {
                                     val oldAppeal = localEntriesMap[entry.employee.id]?.dailyStatus?.get(StaffAttendanceEntry.APPEAL_NOTE_KEY)
                                         ?: localEntriesMap[entry.employee.id]?.dailyStatus?.get("__APPEAL_NOTE__")
                                     if (!newAppeal.isNullOrBlank() && newAppeal != oldAppeal) {
-                                        // Only notify the Admin device when an employee files or updates an appeal
-                                        if (AppSettingsManager.currentUserRole == UserRoleType.ADMIN) {
+                                        // Only notify the Admin app when an employee files or updates an appeal
+                                        if (BuildConfig.IS_ADMIN_APP && AppSettingsManager.currentUserRole == UserRoleType.ADMIN) {
                                             AttendanceReminderReceiver().sendAppealNotification(context, entry.employee.name, session.title)
                                         }
                                     }
@@ -726,10 +746,10 @@ object FirebaseSyncManager {
                 }
             }
 
-        // 7. Real-time In-App Update Config Listener
-        appUpdateListener?.remove()
-        appUpdateListener = firestore.collection(COLLECTION_APP_DATA)
-            .document(DOC_APP_UPDATE)
+        // 7. Real-time In-App Update Config Listeners
+        employeeAppUpdateListener?.remove()
+        employeeAppUpdateListener = firestore.collection(COLLECTION_APP_DATA)
+            .document(DOC_APP_UPDATE_EMPLOYEE)
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null && snapshot.metadata.hasPendingWrites()) {
                     return@addSnapshotListener
@@ -738,27 +758,50 @@ object FirebaseSyncManager {
                     recordReads(1)
                 }
                 if (snapshot != null && snapshot.exists()) {
-                    val isActive = snapshot.getBoolean("isActive") ?: true
-                    val versionCode = (snapshot.get("versionCode") as? Number)?.toLong() ?: 0L
-                    val downloadUrl = snapshot.getString("downloadUrl")?.trim().orEmpty()
-                    if (isActive && versionCode > 0L && downloadUrl.isNotBlank()) {
-                        latestAppUpdate = AppUpdateConfig(
-                            versionCode = versionCode,
-                            versionName = snapshot.getString("versionName")?.trim().orEmpty(),
-                            downloadUrl = downloadUrl,
-                            releaseNotes = snapshot.getString("releaseNotes")?.trim().orEmpty(),
-                            sha256 = snapshot.getString("sha256")?.trim().orEmpty(),
-                            isMandatory = snapshot.getBoolean("isMandatory") ?: false,
-                            publishedAtMillis = (snapshot.get("publishedAtMillis") as? Number)?.toLong() ?: 0L,
-                            publishedBy = snapshot.getString("publishedBy") ?: "Admin"
-                        )
-                    } else {
-                        latestAppUpdate = null
-                    }
+                    latestEmployeeAppUpdate = parseAppUpdateSnapshot(snapshot)
                 } else if (snapshot != null && !snapshot.exists()) {
-                    latestAppUpdate = null
+                    latestEmployeeAppUpdate = null
                 }
             }
+
+        adminAppUpdateListener?.remove()
+        if (BuildConfig.IS_ADMIN_APP) {
+            adminAppUpdateListener = firestore.collection(COLLECTION_APP_DATA)
+                .document(DOC_APP_UPDATE_ADMIN)
+                .addSnapshotListener { snapshot, _ ->
+                    if (snapshot != null && snapshot.metadata.hasPendingWrites()) {
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null && !snapshot.metadata.isFromCache) {
+                        recordReads(1)
+                    }
+                    if (snapshot != null && snapshot.exists()) {
+                        latestAdminAppUpdate = parseAppUpdateSnapshot(snapshot)
+                    } else if (snapshot != null && !snapshot.exists()) {
+                        latestAdminAppUpdate = null
+                    }
+                }
+        }
+    }
+
+    private fun parseAppUpdateSnapshot(snapshot: com.google.firebase.firestore.DocumentSnapshot): AppUpdateConfig? {
+        val isActive = snapshot.getBoolean("isActive") ?: true
+        val versionCode = (snapshot.get("versionCode") as? Number)?.toLong() ?: 0L
+        val downloadUrl = snapshot.getString("downloadUrl")?.trim().orEmpty()
+        return if (isActive && versionCode > 0L && downloadUrl.isNotBlank()) {
+            AppUpdateConfig(
+                versionCode = versionCode,
+                versionName = snapshot.getString("versionName")?.trim().orEmpty(),
+                downloadUrl = downloadUrl,
+                releaseNotes = snapshot.getString("releaseNotes")?.trim().orEmpty(),
+                sha256 = snapshot.getString("sha256")?.trim().orEmpty(),
+                isMandatory = snapshot.getBoolean("isMandatory") ?: false,
+                publishedAtMillis = (snapshot.get("publishedAtMillis") as? Number)?.toLong() ?: 0L,
+                publishedBy = snapshot.getString("publishedBy") ?: "Admin"
+            )
+        } else {
+            null
+        }
     }
 
     private fun updateSyncSuccess() {
@@ -1867,25 +1910,32 @@ object FirebaseSyncManager {
 
     fun publishAppUpdate(
         config: AppUpdateConfig,
+        target: AppUpdateTarget = currentAppTarget(),
         onResult: (success: Boolean, errorMsg: String?) -> Unit
     ) {
+        val now = System.currentTimeMillis()
         val payload = mapOf(
             "isActive" to true,
+            "targetApp" to target.name,
             "versionCode" to config.versionCode,
             "versionName" to config.versionName.trim(),
             "downloadUrl" to config.downloadUrl.trim(),
             "releaseNotes" to config.releaseNotes.trim(),
             "sha256" to AppUpdateConfig.normalizeSha256(config.sha256),
             "isMandatory" to config.isMandatory,
-            "publishedAtMillis" to System.currentTimeMillis(),
+            "publishedAtMillis" to now,
             "publishedBy" to config.publishedBy.ifBlank { "Admin" }
         )
         recordWrites(1)
         firestore.collection(COLLECTION_APP_DATA)
-            .document(DOC_APP_UPDATE)
+            .document(target.firestoreDocId)
             .set(payload)
             .addOnSuccessListener {
-                latestAppUpdate = config.copy(publishedAtMillis = System.currentTimeMillis())
+                val updated = config.copy(publishedAtMillis = now)
+                when (target) {
+                    AppUpdateTarget.EMPLOYEE -> latestEmployeeAppUpdate = updated
+                    AppUpdateTarget.ADMIN -> latestAdminAppUpdate = updated
+                }
                 onResult(true, null)
             }
             .addOnFailureListener { e ->
@@ -1894,6 +1944,7 @@ object FirebaseSyncManager {
     }
 
     fun clearAppUpdate(
+        target: AppUpdateTarget = currentAppTarget(),
         onResult: (success: Boolean, errorMsg: String?) -> Unit
     ) {
         val payload = mapOf(
@@ -1902,10 +1953,13 @@ object FirebaseSyncManager {
         )
         recordWrites(1)
         firestore.collection(COLLECTION_APP_DATA)
-            .document(DOC_APP_UPDATE)
+            .document(target.firestoreDocId)
             .set(payload, SetOptions.merge())
             .addOnSuccessListener {
-                latestAppUpdate = null
+                when (target) {
+                    AppUpdateTarget.EMPLOYEE -> latestEmployeeAppUpdate = null
+                    AppUpdateTarget.ADMIN -> latestAdminAppUpdate = null
+                }
                 onResult(true, null)
             }
             .addOnFailureListener { e ->
@@ -1914,38 +1968,27 @@ object FirebaseSyncManager {
     }
 
     fun checkForAppUpdate(
+        target: AppUpdateTarget = currentAppTarget(),
         onResult: (update: AppUpdateConfig?, errorMsg: String?) -> Unit
     ) {
         firestore.collection(COLLECTION_APP_DATA)
-            .document(DOC_APP_UPDATE)
+            .document(target.firestoreDocId)
             .get(Source.SERVER)
             .addOnSuccessListener { snapshot ->
                 recordReads(1)
-                if (snapshot != null && snapshot.exists()) {
-                    val isActive = snapshot.getBoolean("isActive") ?: true
-                    val versionCode = (snapshot.get("versionCode") as? Number)?.toLong() ?: 0L
-                    val downloadUrl = snapshot.getString("downloadUrl")?.trim().orEmpty()
-                    val parsed = if (isActive && versionCode > 0L && downloadUrl.isNotBlank()) {
-                        AppUpdateConfig(
-                            versionCode = versionCode,
-                            versionName = snapshot.getString("versionName")?.trim().orEmpty(),
-                            downloadUrl = downloadUrl,
-                            releaseNotes = snapshot.getString("releaseNotes")?.trim().orEmpty(),
-                            sha256 = snapshot.getString("sha256")?.trim().orEmpty(),
-                            isMandatory = snapshot.getBoolean("isMandatory") ?: false,
-                            publishedAtMillis = (snapshot.get("publishedAtMillis") as? Number)?.toLong() ?: 0L,
-                            publishedBy = snapshot.getString("publishedBy") ?: "Admin"
-                        )
-                    } else null
-                    latestAppUpdate = parsed
-                    onResult(parsed, null)
+                val parsed = if (snapshot != null && snapshot.exists()) {
+                    parseAppUpdateSnapshot(snapshot)
                 } else {
-                    latestAppUpdate = null
-                    onResult(null, null)
+                    null
                 }
+                when (target) {
+                    AppUpdateTarget.EMPLOYEE -> latestEmployeeAppUpdate = parsed
+                    AppUpdateTarget.ADMIN -> latestAdminAppUpdate = parsed
+                }
+                onResult(parsed, null)
             }
             .addOnFailureListener { e ->
-                onResult(latestAppUpdate, e.localizedMessage ?: "Unable to reach server. Check your internet connection.")
+                onResult(latestAppUpdateFor(target), e.localizedMessage ?: "Unable to reach server. Check your internet connection.")
             }
     }
 }

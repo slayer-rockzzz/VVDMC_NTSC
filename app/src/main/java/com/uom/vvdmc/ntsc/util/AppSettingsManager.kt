@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.uom.vvdmc.ntsc.BuildConfig
 import com.uom.vvdmc.ntsc.data.model.LogCategory
 
 enum class AppThemeMode {
@@ -50,10 +51,25 @@ object AppSettingsManager {
         currentThemeMode = try { AppThemeMode.valueOf(themeName) } catch (_: Exception) { AppThemeMode.SYSTEM }
 
         val roleName = prefs.getString(KEY_USER_ROLE, UserRoleType.NONE.name) ?: UserRoleType.NONE.name
-        currentUserRole = try { UserRoleType.valueOf(roleName) } catch (_: Exception) { UserRoleType.NONE }
+        val parsedRole = try { UserRoleType.valueOf(roleName) } catch (_: Exception) { UserRoleType.NONE }
+        val allowedRole = when {
+            BuildConfig.IS_ADMIN_APP && parsedRole == UserRoleType.ADMIN -> UserRoleType.ADMIN
+            !BuildConfig.IS_ADMIN_APP && parsedRole == UserRoleType.EMPLOYEE -> UserRoleType.EMPLOYEE
+            else -> UserRoleType.NONE
+        }
+        currentUserRole = allowedRole
 
         val empId = prefs.getLong(KEY_EMPLOYEE_ID, -1L)
-        currentEmployeeId = if (empId != -1L) empId else null
+        currentEmployeeId = if (allowedRole == UserRoleType.EMPLOYEE && empId != -1L) empId else null
+
+        if (parsedRole != allowedRole) {
+            prefs.edit()
+                .putString(KEY_USER_ROLE, UserRoleType.NONE.name)
+                .putLong(KEY_EMPLOYEE_ID, -1L)
+                .remove(KEY_SEEN_ADMIN_REVOKE_TOKEN)
+                .remove(KEY_SEEN_EMP_REVOKE_TOKEN)
+                .apply()
+        }
 
         isReminderEnabled = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
         reminderHour = prefs.getInt(KEY_REMINDER_HOUR, 9)
@@ -83,14 +99,20 @@ object AppSettingsManager {
         employeeId: Long? = null,
         seenRevokeToken: String = ""
     ) {
-        currentUserRole = role
-        currentEmployeeId = employeeId
+        val guardedRole = when {
+            role == UserRoleType.ADMIN && !BuildConfig.IS_ADMIN_APP -> UserRoleType.NONE
+            role == UserRoleType.EMPLOYEE && BuildConfig.IS_ADMIN_APP -> UserRoleType.NONE
+            else -> role
+        }
+        val guardedEmpId = if (guardedRole == UserRoleType.EMPLOYEE) employeeId else null
+        currentUserRole = guardedRole
+        currentEmployeeId = guardedEmpId
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_USER_ROLE, role.name)
-            .putLong(KEY_EMPLOYEE_ID, employeeId ?: -1L)
+            .putString(KEY_USER_ROLE, guardedRole.name)
+            .putLong(KEY_EMPLOYEE_ID, guardedEmpId ?: -1L)
             .apply {
-                when (role) {
+                when (guardedRole) {
                     UserRoleType.ADMIN -> putString(KEY_SEEN_ADMIN_REVOKE_TOKEN, seenRevokeToken)
                     UserRoleType.EMPLOYEE -> putString(KEY_SEEN_EMP_REVOKE_TOKEN, seenRevokeToken)
                     UserRoleType.NONE -> {

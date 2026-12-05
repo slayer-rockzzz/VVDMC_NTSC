@@ -1,5 +1,25 @@
 package com.uom.vvdmc.ntsc.data.model
 
+enum class AppUpdateTarget(
+    val label: String,
+    val firestoreDocId: String,
+    val preferredApkName: String,
+    val shaBodyLabel: String
+) {
+    EMPLOYEE(
+        label = "Employee App",
+        firestoreDocId = "app_update_config",
+        preferredApkName = "ntsc-employee-release.apk",
+        shaBodyLabel = "Employee APK SHA-256"
+    ),
+    ADMIN(
+        label = "Admin App",
+        firestoreDocId = "app_update_config_admin",
+        preferredApkName = "ntsc-admin-release.apk",
+        shaBodyLabel = "Admin APK SHA-256"
+    )
+}
+
 data class AppUpdateConfig(
     val versionCode: Long = 0L,
     val versionName: String = "",

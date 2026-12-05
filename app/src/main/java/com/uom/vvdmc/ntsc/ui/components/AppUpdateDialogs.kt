@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -67,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.uom.vvdmc.ntsc.data.model.AppUpdateConfig
+import com.uom.vvdmc.ntsc.data.model.AppUpdateTarget
 import com.uom.vvdmc.ntsc.data.model.LogCategory
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
@@ -414,6 +416,12 @@ fun ClientAppUpdateDialog(
     )
 }
 
+private enum class PushTargetOption(val label: String) {
+    BOTH("Both Apps"),
+    EMPLOYEE("Employee"),
+    ADMIN("Admin")
+}
+
 @Composable
 fun AdminPushAppUpdateDialog(
     onDismiss: () -> Unit
@@ -422,25 +430,35 @@ fun AdminPushAppUpdateDialog(
     val scope = rememberCoroutineScope()
     val currentCode = remember { AppUpdateManager.getCurrentVersionCode(context) }
     val currentName = remember { AppUpdateManager.getCurrentVersionName(context) }
-    val activeCloudUpdate = FirebaseSyncManager.latestAppUpdate
+    val activeEmpUpdate = FirebaseSyncManager.latestEmployeeAppUpdate
+    val activeAdminUpdate = FirebaseSyncManager.latestAdminAppUpdate
 
+    var selectedTargetOption by remember { mutableStateOf(PushTargetOption.BOTH) }
+
+    val seedConfig = activeAdminUpdate ?: activeEmpUpdate
     var versionCodeText by remember {
-        mutableStateOf(activeCloudUpdate?.versionCode?.takeIf { it > 0L }?.toString() ?: "")
+        mutableStateOf(seedConfig?.versionCode?.takeIf { it > 0L }?.toString() ?: "")
     }
     var versionNameText by remember {
-        mutableStateOf(activeCloudUpdate?.versionName?.ifBlank { "" } ?: "")
+        mutableStateOf(seedConfig?.versionName?.ifBlank { "" } ?: "")
     }
-    var downloadUrlText by remember {
-        mutableStateOf(activeCloudUpdate?.downloadUrl ?: "")
+    var empUrlText by remember {
+        mutableStateOf(activeEmpUpdate?.downloadUrl ?: "")
+    }
+    var empSha256Text by remember {
+        mutableStateOf(activeEmpUpdate?.sha256 ?: "")
+    }
+    var adminUrlText by remember {
+        mutableStateOf(activeAdminUpdate?.downloadUrl ?: "")
+    }
+    var adminSha256Text by remember {
+        mutableStateOf(activeAdminUpdate?.sha256 ?: "")
     }
     var releaseNotesText by remember {
-        mutableStateOf(activeCloudUpdate?.releaseNotes ?: "")
-    }
-    var sha256Text by remember {
-        mutableStateOf(activeCloudUpdate?.sha256 ?: "")
+        mutableStateOf(seedConfig?.releaseNotes ?: "")
     }
     var isMandatory by remember {
-        mutableStateOf(activeCloudUpdate?.isMandatory ?: false)
+        mutableStateOf(seedConfig?.isMandatory ?: false)
     }
 
     var showAdvanced by remember { mutableStateOf(false) }
@@ -457,23 +475,41 @@ fun AdminPushAppUpdateDialog(
         validationError = null
         isFetching = true
         scope.launch {
-            val result = AppUpdateManager.fetchLatestGitHubRelease()
+            val result = AppUpdateManager.fetchLatestGitHubDualRelease()
             isFetching = false
-            result.onSuccess { info ->
-                versionCodeText = if (info.versionCode > 0L) info.versionCode.toString() else ""
-                versionNameText = info.versionName
-                downloadUrlText = info.downloadUrl
-                sha256Text = info.sha256
-                releaseNotesText = info.releaseNotes
+            result.onSuccess { dual ->
+                versionCodeText = if (dual.versionCode > 0L) dual.versionCode.toString() else ""
+                versionNameText = dual.versionName
+                releaseNotesText = dual.releaseNotes
 
-                val sizeLabel = if (info.assetSizeBytes > 0L) {
-                    " • ${AppUpdateManager.formatBytes(info.assetSizeBytes)}"
-                } else ""
-                val shaLabel = if (info.sha256.isNotBlank()) " • SHA-256 ready" else ""
-                fetchedLabel = "Fetched ${info.tagName.ifBlank { "v${info.versionName}" }} (build ${info.versionCode})$sizeLabel$shaLabel"
+                dual.employeeRelease?.let { emp ->
+                    empUrlText = emp.downloadUrl
+                    empSha256Text = emp.sha256
+                }
+                dual.adminRelease?.let { adm ->
+                    adminUrlText = adm.downloadUrl
+                    adminSha256Text = adm.sha256
+                }
+
+                val parts = mutableListOf<String>()
+                dual.employeeRelease?.let { emp ->
+                    val size = if (emp.assetSizeBytes > 0L) " (${AppUpdateManager.formatBytes(emp.assetSizeBytes)})" else ""
+                    parts.add("Employee APK$size")
+                }
+                dual.adminRelease?.let { adm ->
+                    val size = if (adm.assetSizeBytes > 0L) " (${AppUpdateManager.formatBytes(adm.assetSizeBytes)})" else ""
+                    parts.add("Admin APK$size")
+                }
+                if (dual.employeeRelease != null && dual.adminRelease == null && selectedTargetOption == PushTargetOption.BOTH) {
+                    selectedTargetOption = PushTargetOption.EMPLOYEE
+                } else if (dual.adminRelease != null && dual.employeeRelease == null && selectedTargetOption == PushTargetOption.BOTH) {
+                    selectedTargetOption = PushTargetOption.ADMIN
+                }
+
+                fetchedLabel = "Fetched ${dual.tagName.ifBlank { "v${dual.versionName}" }} (build ${dual.versionCode}) • ${parts.joinToString(" + ")}"
                 Toast.makeText(
                     context,
-                    "Fetched v${info.versionName} (build ${info.versionCode}) from GitHub",
+                    "Fetched v${dual.versionName} (build ${dual.versionCode}) from GitHub",
                     Toast.LENGTH_SHORT
                 ).show()
             }.onFailure { err ->
@@ -486,59 +522,112 @@ fun AdminPushAppUpdateDialog(
         AppHaptics.performHaptic(context)
         val parsedCode = versionCodeText.trim().toLongOrNull()
         val cleanName = versionNameText.trim()
-        val urlErr = if (downloadUrlText.isBlank()) {
-            "Tap 'Fetch Update' first, or open 'Advanced / More' to enter details manually."
-        } else {
-            AppUpdateConfig.validateApkUrl(downloadUrlText)
-        }
+
+        val includeEmp = selectedTargetOption != PushTargetOption.ADMIN
+        val includeAdmin = selectedTargetOption != PushTargetOption.EMPLOYEE
+
+        val empUrlErr = if (includeEmp) {
+            if (empUrlText.isBlank()) {
+                "Employee APK URL is missing. Tap 'Fetch Update' or open 'Advanced / More'."
+            } else {
+                AppUpdateConfig.validateApkUrl(empUrlText)
+            }
+        } else null
+
+        val adminUrlErr = if (includeAdmin) {
+            if (adminUrlText.isBlank()) {
+                "Admin APK URL is missing. Tap 'Fetch Update' or open 'Advanced / More'."
+            } else {
+                AppUpdateConfig.validateApkUrl(adminUrlText)
+            }
+        } else null
 
         when {
-            urlErr != null -> {
-                validationError = urlErr
-            }
             parsedCode == null || parsedCode <= 0L -> {
                 validationError = "Enter a valid positive integer Version Code (e.g. ${currentCode + 1})."
                 showAdvanced = true
             }
             cleanName.isEmpty() -> {
-                validationError = "Enter a Version Name (e.g. 1.2.0)."
+                validationError = "Enter a Version Name (e.g. 1.4.0)."
                 showAdvanced = true
             }
-            !AppUpdateConfig.isValidSha256OrBlank(sha256Text) -> {
-                validationError = "SHA-256 must be blank or a valid 64-character hex string."
+            empUrlErr != null -> {
+                validationError = empUrlErr
+            }
+            adminUrlErr != null -> {
+                validationError = adminUrlErr
+            }
+            includeEmp && !AppUpdateConfig.isValidSha256OrBlank(empSha256Text) -> {
+                validationError = "Employee SHA-256 must be blank or a valid 64-character hex string."
+                showAdvanced = true
+            }
+            includeAdmin && !AppUpdateConfig.isValidSha256OrBlank(adminSha256Text) -> {
+                validationError = "Admin SHA-256 must be blank or a valid 64-character hex string."
                 showAdvanced = true
             }
             else -> {
                 validationError = null
                 isPublishing = true
-                val config = AppUpdateConfig(
-                    versionCode = parsedCode,
-                    versionName = cleanName,
-                    downloadUrl = downloadUrlText.trim(),
-                    releaseNotes = releaseNotesText.trim(),
-                    sha256 = AppUpdateConfig.normalizeSha256(sha256Text),
-                    isMandatory = isMandatory,
-                    publishedBy = "Admin"
-                )
-                FirebaseSyncManager.publishAppUpdate(config) { success, err ->
-                    isPublishing = false
-                    if (success) {
+
+                val targetsToPublish = buildList {
+                    if (includeEmp) {
+                        add(
+                            AppUpdateTarget.EMPLOYEE to AppUpdateConfig(
+                                versionCode = parsedCode,
+                                versionName = cleanName,
+                                downloadUrl = empUrlText.trim(),
+                                releaseNotes = releaseNotesText.trim(),
+                                sha256 = AppUpdateConfig.normalizeSha256(empSha256Text),
+                                isMandatory = isMandatory,
+                                publishedBy = "Admin"
+                            )
+                        )
+                    }
+                    if (includeAdmin) {
+                        add(
+                            AppUpdateTarget.ADMIN to AppUpdateConfig(
+                                versionCode = parsedCode,
+                                versionName = cleanName,
+                                downloadUrl = adminUrlText.trim(),
+                                releaseNotes = releaseNotesText.trim(),
+                                sha256 = AppUpdateConfig.normalizeSha256(adminSha256Text),
+                                isMandatory = isMandatory,
+                                publishedBy = "Admin"
+                            )
+                        )
+                    }
+                }
+
+                fun publishNext(index: Int) {
+                    if (index >= targetsToPublish.size) {
+                        isPublishing = false
+                        val targetLabel = selectedTargetOption.label
                         ActivityLogger.log(
                             context = context,
                             category = LogCategory.SETTINGS_EXPORT,
-                            action = "App Update Published",
-                            details = "Published v${config.versionName} (build ${config.versionCode}) | Mandatory: ${config.isMandatory}"
+                            action = "App Update Published ($targetLabel)",
+                            details = "Published v$cleanName (build $parsedCode) for $targetLabel | Mandatory: $isMandatory"
                         )
                         Toast.makeText(
                             context,
-                            "Update v${config.versionName} pushed to all devices!",
+                            "Update v$cleanName pushed for $targetLabel!",
                             Toast.LENGTH_LONG
                         ).show()
                         onDismiss()
-                    } else {
-                        validationError = err ?: "Failed to publish update."
+                        return
+                    }
+                    val (target, cfg) = targetsToPublish[index]
+                    FirebaseSyncManager.publishAppUpdate(cfg, target) { success, err ->
+                        if (success) {
+                            publishNext(index + 1)
+                        } else {
+                            isPublishing = false
+                            validationError = err ?: "Failed to publish update for ${target.label}."
+                        }
                     }
                 }
+
+                publishNext(0)
             }
         }
     }
@@ -573,7 +662,7 @@ fun AdminPushAppUpdateDialog(
                         Column {
                             Text("Push App Update", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             Text(
-                                text = "This device: v$currentName (build $currentCode)",
+                                text = "This device (Admin): v$currentName (build $currentCode)",
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -593,14 +682,42 @@ fun AdminPushAppUpdateDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Active cloud update banner (if already pushed)
-                    if (activeCloudUpdate != null) {
-                        val dateStr = remember(activeCloudUpdate.publishedAtMillis) {
-                            if (activeCloudUpdate.publishedAtMillis > 0L) {
-                                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
-                                    .format(Date(activeCloudUpdate.publishedAtMillis))
-                            } else "Active in Cloud"
+                    // Target App Selector
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Target App",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PushTargetOption.entries.forEach { option ->
+                                FilterChip(
+                                    selected = selectedTargetOption == option,
+                                    enabled = !isBusy,
+                                    onClick = {
+                                        AppHaptics.performHaptic(context)
+                                        selectedTargetOption = option
+                                        validationError = null
+                                    },
+                                    label = {
+                                        Text(
+                                            text = option.label,
+                                            fontSize = 12.sp,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
+                    }
+
+                    // Active cloud update banners
+                    if (activeEmpUpdate != null || activeAdminUpdate != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(12.dp),
@@ -609,46 +726,69 @@ fun AdminPushAppUpdateDialog(
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Live Cloud Update: v${activeCloudUpdate.versionName.ifBlank { activeCloudUpdate.versionCode.toString() }} (build ${activeCloudUpdate.versionCode})",
+                                    text = "Live Cloud Updates",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
-                                Text(
-                                    text = "Published: $dateStr • ${if (activeCloudUpdate.isMandatory) "Mandatory" else "Optional"}",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                )
-                                OutlinedButton(
-                                    enabled = !isBusy,
-                                    onClick = {
-                                        AppHaptics.performHaptic(context)
-                                        isPublishing = true
-                                        FirebaseSyncManager.clearAppUpdate { success, err ->
-                                            isPublishing = false
-                                            if (success) {
-                                                ActivityLogger.log(
-                                                    context = context,
-                                                    category = LogCategory.SETTINGS_EXPORT,
-                                                    action = "Cloud App Update Cleared",
-                                                    details = "Paused/cleared live v${activeCloudUpdate.versionName} (${activeCloudUpdate.versionCode}) update prompt"
-                                                )
-                                                Toast.makeText(context, "Live update prompt cleared.", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                Toast.makeText(context, err ?: "Failed to clear update", Toast.LENGTH_LONG).show()
-                                            }
+                                listOfNotNull(
+                                    activeEmpUpdate?.let { AppUpdateTarget.EMPLOYEE to it },
+                                    activeAdminUpdate?.let { AppUpdateTarget.ADMIN to it }
+                                ).forEach { (target, cfg) ->
+                                    val dateStr = if (cfg.publishedAtMillis > 0L) {
+                                        SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH)
+                                            .format(Date(cfg.publishedAtMillis))
+                                    } else "Active"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${target.label}: v${cfg.versionName.ifBlank { cfg.versionCode.toString() }} (${cfg.versionCode})",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text(
+                                                text = "$dateStr • ${if (cfg.isMandatory) "Mandatory" else "Optional"}",
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
                                         }
-                                    },
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.error
-                                    )
-                                ) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Pause / Clear Live Update", fontSize = 12.sp)
+                                        TextButton(
+                                            enabled = !isBusy,
+                                            onClick = {
+                                                AppHaptics.performHaptic(context)
+                                                isPublishing = true
+                                                FirebaseSyncManager.clearAppUpdate(target) { success, err ->
+                                                    isPublishing = false
+                                                    if (success) {
+                                                        ActivityLogger.log(
+                                                            context = context,
+                                                            category = LogCategory.SETTINGS_EXPORT,
+                                                            action = "Cloud App Update Cleared (${target.label})",
+                                                            details = "Cleared live v${cfg.versionName} (${cfg.versionCode}) for ${target.label}"
+                                                        )
+                                                        Toast.makeText(context, "${target.label} live update cleared.", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        Toast.makeText(context, err ?: "Failed to clear update", Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error
+                                            )
+                                        ) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Clear", fontSize = 11.5.sp)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -774,7 +914,7 @@ fun AdminPushAppUpdateDialog(
                         )
                     }
 
-                    // Hidden manual fields (Version Name, Version Code, URL, SHA-256, Notes, Mandatory)
+                    // Hidden manual fields
                     AnimatedVisibility(visible = showAdvanced) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             HorizontalDivider()
@@ -813,9 +953,9 @@ fun AdminPushAppUpdateDialog(
                                     }
                                     AnimatedVisibility(visible = showGuide) {
                                         Text(
-                                            text = "1. Commit & tag a new version (e.g. v1.2.0) and push to GitHub.\n" +
-                                                "2. GitHub Actions builds & signs app-release.apk automatically.\n" +
-                                                "3. Tap 'Fetch Update' above to auto-fill Version, APK URL & SHA-256, or edit any field manually below before tapping 'Push Update'.",
+                                            text = "1. Commit & tag a new version (e.g. v1.4.0) and push to GitHub.\n" +
+                                                "2. GitHub Actions builds & signs ntsc-employee-release.apk and ntsc-admin-release.apk automatically.\n" +
+                                                "3. Tap 'Fetch Update' above to auto-fill Version, APK URLs & SHA-256 hashes, then tap 'Push Update'.",
                                             fontSize = 11.5.sp,
                                             lineHeight = 16.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -850,45 +990,74 @@ fun AdminPushAppUpdateDialog(
                                         validationError = null
                                     },
                                     label = { Text("Version Name *") },
-                                    placeholder = { Text("1.2.0") },
+                                    placeholder = { Text("1.4.0") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
 
-                            OutlinedTextField(
-                                value = downloadUrlText,
-                                onValueChange = {
-                                    downloadUrlText = it
-                                    validationError = null
-                                },
-                                label = { Text("Direct APK URL (HTTPS) *") },
-                                placeholder = { Text("https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.2.0/app-release.apk") },
-                                singleLine = false,
-                                maxLines = 3,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (selectedTargetOption != PushTargetOption.ADMIN) {
+                                OutlinedTextField(
+                                    value = empUrlText,
+                                    onValueChange = {
+                                        empUrlText = it
+                                        validationError = null
+                                    },
+                                    label = { Text("Employee APK URL (HTTPS) *") },
+                                    placeholder = { Text("https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.4.0/ntsc-employee-release.apk") },
+                                    singleLine = false,
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = empSha256Text,
+                                    onValueChange = {
+                                        empSha256Text = it
+                                        validationError = null
+                                    },
+                                    label = { Text("Employee SHA-256 (Optional)") },
+                                    placeholder = { Text("64-character hex hash") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            if (selectedTargetOption != PushTargetOption.EMPLOYEE) {
+                                OutlinedTextField(
+                                    value = adminUrlText,
+                                    onValueChange = {
+                                        adminUrlText = it
+                                        validationError = null
+                                    },
+                                    label = { Text("Admin APK URL (HTTPS) *") },
+                                    placeholder = { Text("https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.4.0/ntsc-admin-release.apk") },
+                                    singleLine = false,
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = adminSha256Text,
+                                    onValueChange = {
+                                        adminSha256Text = it
+                                        validationError = null
+                                    },
+                                    label = { Text("Admin SHA-256 (Optional)") },
+                                    placeholder = { Text("64-character hex hash") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
 
                             OutlinedTextField(
                                 value = releaseNotesText,
                                 onValueChange = { releaseNotesText = it },
-                                label = { Text("Release Notes (Shown to staff)") },
+                                label = { Text("Release Notes (Shown to users)") },
                                 placeholder = { Text("• Bug fixes and improvements") },
                                 singleLine = false,
                                 minLines = 2,
                                 maxLines = 5,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            OutlinedTextField(
-                                value = sha256Text,
-                                onValueChange = {
-                                    sha256Text = it
-                                    validationError = null
-                                },
-                                label = { Text("SHA-256 Checksum (Optional)") },
-                                placeholder = { Text("64-character hex hash") },
-                                singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
 

@@ -113,9 +113,9 @@ fun ExtrasForGeeksDialog(
                 @Suppress("DEPRECATION")
                 pkgInfo.versionCode.toLong()
             }
-            "${pkgInfo.versionName ?: "1.3.2"} (build $code)"
+            "${pkgInfo.versionName ?: "1.4.0"} (build $code)"
         } catch (_: Exception) {
-            "1.3.2"
+            "1.4.0"
         }
     }
 

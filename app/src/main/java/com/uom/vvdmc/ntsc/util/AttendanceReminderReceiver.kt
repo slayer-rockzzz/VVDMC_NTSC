@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.uom.vvdmc.ntsc.BuildConfig
 import com.uom.vvdmc.ntsc.MainActivity
 import com.uom.vvdmc.ntsc.R
 import com.uom.vvdmc.ntsc.data.db.StaffDatabase
@@ -40,7 +41,8 @@ class AttendanceReminderReceiver : BroadcastReceiver() {
     }
 
     private fun shouldShowDailyReminder(context: Context, roleStr: String, employeeId: Long): Boolean {
-        // Only remind signed-in employees (skip logged out or Admin accounts)
+        // Only remind signed-in employees in the Employee app (skip logged out or Admin app)
+        if (BuildConfig.IS_ADMIN_APP) return false
         if (roleStr != UserRoleType.EMPLOYEE.name || employeeId <= 0L) return false
 
         val nowIst = Calendar.getInstance(IndianTimeHelper.IST)

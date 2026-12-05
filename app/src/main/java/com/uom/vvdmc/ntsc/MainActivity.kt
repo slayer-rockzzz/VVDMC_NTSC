@@ -135,7 +135,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         ActivityLogger.restoreFromLocalBackupIfNeeded(this, db)
         AppSettingsManager.init(this)
-        if (AppSettingsManager.isReminderEnabled) {
+        if (!BuildConfig.IS_ADMIN_APP && AppSettingsManager.isReminderEnabled) {
             AttendanceReminderHelper.scheduleReminder(
                 this,
                 AppSettingsManager.reminderHour,
@@ -339,7 +339,15 @@ fun MainApp(
     var showSplash by remember { mutableStateOf(true) }
     var isAppUnlocked by remember { mutableStateOf(!AppLockManager.isLockEnabled(context)) }
 
-    var userRole by remember { mutableStateOf(AppSettingsManager.currentUserRole) }
+    var userRole by remember {
+        mutableStateOf(
+            when {
+                BuildConfig.IS_ADMIN_APP && AppSettingsManager.currentUserRole == UserRoleType.ADMIN -> UserRoleType.ADMIN
+                !BuildConfig.IS_ADMIN_APP && AppSettingsManager.currentUserRole == UserRoleType.EMPLOYEE -> UserRoleType.EMPLOYEE
+                else -> UserRoleType.NONE
+            }
+        )
+    }
     var loggedEmployeeId by remember { mutableStateOf(AppSettingsManager.currentEmployeeId) }
 
     var showLockSettingsDialog by remember { mutableStateOf(false) }
@@ -705,7 +713,9 @@ fun MainApp(
     if (userRole == UserRoleType.NONE) {
         LoginScreen(
             employees = employees.filter { it.isActive },
+            isAdminApp = BuildConfig.IS_ADMIN_APP,
             onAdminLoginSuccess = {
+                if (!BuildConfig.IS_ADMIN_APP) return@LoginScreen
                 isAppUnlocked = true
                 backgroundedAtMs = 0L
                 userRole = UserRoleType.ADMIN
@@ -727,6 +737,7 @@ fun MainApp(
                 )
             },
             onEmployeeLoginSuccess = { selectedEmp ->
+                if (BuildConfig.IS_ADMIN_APP) return@LoginScreen
                 userRole = UserRoleType.EMPLOYEE
                 loggedEmployeeId = selectedEmp.id
                 AppSettingsManager.setUserRole(
@@ -749,17 +760,17 @@ fun MainApp(
                 )
             }
         )
-        val remoteUpdateOnLogin = FirebaseSyncManager.latestAppUpdate
+        val remoteUpdateOnLogin = FirebaseSyncManager.latestAppUpdateForCurrentApp()
         if (remoteUpdateOnLogin != null &&
             remoteUpdateOnLogin.isNewerThan(installedVersionCode) &&
-            (remoteUpdateOnLogin.isMandatory ||
+            ((remoteUpdateOnLogin.isMandatory && !BuildConfig.IS_ADMIN_APP) ||
                 dismissedOptionalUpdateVersionCode != remoteUpdateOnLogin.versionCode)
         ) {
             com.uom.vvdmc.ntsc.ui.components.ClientAppUpdateDialog(
                 updateConfig = remoteUpdateOnLogin,
                 currentVersionCode = installedVersionCode,
                 currentVersionName = installedVersionName,
-                isAdminUser = false,
+                isAdminUser = BuildConfig.IS_ADMIN_APP,
                 onSuppressNextLock = { suppressNextBackgroundLock = true },
                 onDismissOptional = {
                     dismissedOptionalUpdateVersionCode = remoteUpdateOnLogin.versionCode
@@ -2363,8 +2374,8 @@ fun MainApp(
         )
     }
 
-    // Client In-App Update Prompt (triggered from Firestore app_update_config)
-    val remoteAppUpdate = FirebaseSyncManager.latestAppUpdate
+    // Client In-App Update Prompt (triggered from Firestore app_update_config / app_update_config_admin)
+    val remoteAppUpdate = FirebaseSyncManager.latestAppUpdateForCurrentApp()
     if (remoteAppUpdate != null &&
         !showPushAppUpdateDialog &&
         remoteAppUpdate.isNewerThan(installedVersionCode) &&

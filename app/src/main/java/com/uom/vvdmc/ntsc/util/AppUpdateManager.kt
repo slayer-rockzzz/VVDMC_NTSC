@@ -7,7 +7,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import com.uom.vvdmc.ntsc.BuildConfig
 import com.uom.vvdmc.ntsc.data.model.AppUpdateConfig
+import com.uom.vvdmc.ntsc.data.model.AppUpdateTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -30,6 +32,21 @@ data class GitHubReleaseInfo(
     val assetSizeBytes: Long
 )
 
+data class GitHubDualReleaseInfo(
+    val tagName: String,
+    val releaseName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val releaseNotes: String,
+    val employeeRelease: GitHubReleaseInfo?,
+    val adminRelease: GitHubReleaseInfo?
+) {
+    fun releaseFor(target: AppUpdateTarget): GitHubReleaseInfo? = when (target) {
+        AppUpdateTarget.EMPLOYEE -> employeeRelease
+        AppUpdateTarget.ADMIN -> adminRelease
+    }
+}
+
 object AppUpdateManager {
 
     const val GITHUB_OWNER = "slayer-rockzzz"
@@ -48,7 +65,7 @@ object AppUpdateManager {
                 pkgInfo.versionCode.toLong()
             }
         } catch (_: Exception) {
-            10302L
+            10400L
         }
     }
 
@@ -56,9 +73,9 @@ object AppUpdateManager {
         return try {
             @Suppress("DEPRECATION")
             val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pkgInfo.versionName ?: "1.3.2"
+            pkgInfo.versionName ?: "1.4.0"
         } catch (_: Exception) {
-            "1.3.2"
+            "1.4.0"
         }
     }
 
@@ -69,7 +86,8 @@ object AppUpdateManager {
         assetName: String,
         assetSizeBytes: Long,
         downloadUrl: String,
-        assetDigest: String = ""
+        assetDigest: String = "",
+        target: AppUpdateTarget? = null
     ): GitHubReleaseInfo {
         val cleanTag = tagName.trim()
         val cleanName = releaseName.trim()
@@ -107,10 +125,23 @@ object AppUpdateManager {
             .takeIf { it.isNotBlank() && AppUpdateConfig.isValidSha256OrBlank(it) }
             ?.let { AppUpdateConfig.normalizeSha256(it) }
             .orEmpty()
-        val bodySha = Regex("""(?im)SHA-?256\s*:\s*\*{0,2}\s*`?([0-9a-fA-F]{64})`?""")
-            .find(cleanBody)?.groupValues?.getOrNull(1)
-            ?.let { AppUpdateConfig.normalizeSha256(it) }
-            .orEmpty()
+        val specificSha = when (target) {
+            AppUpdateTarget.EMPLOYEE -> Regex("""(?im)Employee\s+APK\s+SHA-?256\s*:\s*\*{0,2}\s*`?([0-9a-fA-F]{64})`?""")
+                .find(cleanBody)?.groupValues?.getOrNull(1)
+            AppUpdateTarget.ADMIN -> Regex("""(?im)Admin\s+APK\s+SHA-?256\s*:\s*\*{0,2}\s*`?([0-9a-fA-F]{64})`?""")
+                .find(cleanBody)?.groupValues?.getOrNull(1)
+            null -> null
+        }?.let { AppUpdateConfig.normalizeSha256(it) }.orEmpty()
+        val hasLabeledDualSha = Regex("""(?im)(?:Employee|Admin)\s+APK\s+SHA-?256""").containsMatchIn(cleanBody)
+        val genericSha = if (target != null && hasLabeledDualSha) {
+            ""
+        } else {
+            Regex("""(?im)SHA-?256\s*:\s*\*{0,2}\s*`?([0-9a-fA-F]{64})`?""")
+                .find(cleanBody)?.groupValues?.getOrNull(1)
+                ?.let { AppUpdateConfig.normalizeSha256(it) }
+                .orEmpty()
+        }
+        val bodySha = specificSha.ifBlank { genericSha }
         val resolvedSha256 = digestSha.ifBlank { bodySha }
 
         val filteredNotes = cleanBody
@@ -118,9 +149,10 @@ object AppUpdateManager {
             .filterNot { line ->
                 val t = line.trim()
                 t.equals("Automated signed release build from GitHub Actions.", ignoreCase = true) ||
+                    t.equals("Automated signed release builds from GitHub Actions.", ignoreCase = true) ||
                     t.matches(Regex("""^-?\s*\*{0,2}Version\s+Name:\*{0,2}.*""", RegexOption.IGNORE_CASE)) ||
                     t.matches(Regex("""^-?\s*\*{0,2}Version\s+Code:\*{0,2}.*""", RegexOption.IGNORE_CASE)) ||
-                    t.matches(Regex("""^-?\s*\*{0,2}APK\s+SHA-?256:\*{0,2}.*""", RegexOption.IGNORE_CASE))
+                    t.matches(Regex("""^-?\s*\*{0,2}(?:(?:Employee|Admin)\s+)?APK\s+SHA-?256:\*{0,2}.*""", RegexOption.IGNORE_CASE))
             }
             .joinToString("\n")
             .trim()
@@ -147,7 +179,82 @@ object AppUpdateManager {
         )
     }
 
-    fun parseGitHubReleaseJson(jsonText: String): Result<GitHubReleaseInfo> {
+    data class ReleaseApkAsset(
+        val name: String,
+        val downloadUrl: String,
+        val sizeBytes: Long = 0L,
+        val digest: String = ""
+    )
+
+    fun buildGitHubDualReleaseInfo(
+        tagName: String,
+        releaseName: String,
+        body: String,
+        apkAssets: List<ReleaseApkAsset>
+    ): Result<GitHubDualReleaseInfo> {
+        val validAssets = apkAssets.filter {
+            it.name.endsWith(".apk", ignoreCase = true) && it.downloadUrl.isNotBlank()
+        }
+        if (validAssets.isEmpty()) {
+            return Result.failure(
+                IllegalStateException("Latest GitHub release ($tagName) does not contain any .apk assets.")
+            )
+        }
+
+        val empAsset = validAssets.firstOrNull { it.name.equals(AppUpdateTarget.EMPLOYEE.preferredApkName, ignoreCase = true) }
+            ?: validAssets.firstOrNull {
+                it.name.contains("employee", ignoreCase = true) || it.name.contains("staff", ignoreCase = true)
+            }
+            ?: validAssets.firstOrNull { it.name.equals("app-release.apk", ignoreCase = true) }
+            ?: validAssets.firstOrNull { !it.name.contains("admin", ignoreCase = true) }
+
+        val adminAsset = validAssets.firstOrNull { it.name.equals(AppUpdateTarget.ADMIN.preferredApkName, ignoreCase = true) }
+            ?: validAssets.firstOrNull { it.name.contains("admin", ignoreCase = true) }
+
+        val empInfo = empAsset?.let {
+            buildGitHubReleaseInfo(
+                tagName = tagName,
+                releaseName = releaseName,
+                body = body,
+                assetName = it.name,
+                assetSizeBytes = it.sizeBytes,
+                downloadUrl = it.downloadUrl,
+                assetDigest = it.digest,
+                target = AppUpdateTarget.EMPLOYEE
+            )
+        }
+        val adminInfo = adminAsset?.let {
+            buildGitHubReleaseInfo(
+                tagName = tagName,
+                releaseName = releaseName,
+                body = body,
+                assetName = it.name,
+                assetSizeBytes = it.sizeBytes,
+                downloadUrl = it.downloadUrl,
+                assetDigest = it.digest,
+                target = AppUpdateTarget.ADMIN
+            )
+        }
+
+        val primaryInfo = empInfo ?: adminInfo
+            ?: return Result.failure(
+                IllegalStateException("Latest GitHub release ($tagName) does not contain a matching .apk asset.")
+            )
+
+        return Result.success(
+            GitHubDualReleaseInfo(
+                tagName = primaryInfo.tagName,
+                releaseName = primaryInfo.releaseName,
+                versionName = primaryInfo.versionName,
+                versionCode = primaryInfo.versionCode,
+                releaseNotes = primaryInfo.releaseNotes,
+                employeeRelease = empInfo,
+                adminRelease = adminInfo
+            )
+        )
+    }
+
+    fun parseGitHubDualReleaseJson(jsonText: String): Result<GitHubDualReleaseInfo> {
         return try {
             val root = JSONObject(jsonText)
             val tagName = root.optString("tag_name", "")
@@ -155,55 +262,47 @@ object AppUpdateManager {
             val body = root.optString("body", "")
             val assets = root.optJSONArray("assets")
 
-            var chosenUrl = ""
-            var chosenName = ""
-            var chosenSize = 0L
-            var chosenDigest = ""
-
+            val apkAssets = mutableListOf<ReleaseApkAsset>()
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
                     val url = asset.optString("browser_download_url", "")
                     if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
-                        val isPreferred = name.equals("app-release.apk", ignoreCase = true)
-                        if (chosenUrl.isBlank() || isPreferred) {
-                            chosenUrl = url
-                            chosenName = name
-                            chosenSize = asset.optLong("size", 0L)
-                            chosenDigest = asset.optString("digest", "")
-                        }
-                        if (isPreferred) break
+                        apkAssets.add(
+                            ReleaseApkAsset(
+                                name = name,
+                                downloadUrl = url,
+                                sizeBytes = asset.optLong("size", 0L),
+                                digest = asset.optString("digest", "")
+                            )
+                        )
                     }
                 }
             }
 
-            if (chosenUrl.isBlank()) {
-                return Result.failure(
-                    IllegalStateException("Latest GitHub release ($tagName) does not contain an .apk asset.")
-                )
-            }
-
-            Result.success(
-                buildGitHubReleaseInfo(
-                    tagName = tagName,
-                    releaseName = releaseName,
-                    body = body,
-                    assetName = chosenName,
-                    assetSizeBytes = chosenSize,
-                    downloadUrl = chosenUrl,
-                    assetDigest = chosenDigest
-                )
+            buildGitHubDualReleaseInfo(
+                tagName = tagName,
+                releaseName = releaseName,
+                body = body,
+                apkAssets = apkAssets
             )
         } catch (e: Exception) {
             Result.failure(IllegalStateException("Failed to parse GitHub release metadata: ${e.localizedMessage}"))
         }
     }
 
-    suspend fun fetchLatestGitHubRelease(
+    fun parseGitHubReleaseJson(jsonText: String): Result<GitHubReleaseInfo> {
+        return parseGitHubDualReleaseJson(jsonText).mapCatching { dual ->
+            dual.employeeRelease ?: dual.adminRelease
+                ?: throw IllegalStateException("Latest GitHub release (${dual.tagName}) does not contain an .apk asset.")
+        }
+    }
+
+    suspend fun fetchLatestGitHubDualRelease(
         owner: String = GITHUB_OWNER,
         repo: String = GITHUB_REPO
-    ): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
+    ): Result<GitHubDualReleaseInfo> = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         try {
             val apiUrl = "https://api.github.com/repos/${owner.trim()}/${repo.trim()}/releases/latest"
@@ -222,7 +321,7 @@ object AppUpdateManager {
                 .orEmpty()
 
             when (statusCode) {
-                in 200..299 -> parseGitHubReleaseJson(responseText)
+                in 200..299 -> parseGitHubDualReleaseJson(responseText)
                 404 -> Result.failure(
                     IllegalStateException("No published GitHub release found for $owner/$repo (or repository is private).")
                 )
@@ -239,6 +338,16 @@ object AppUpdateManager {
             )
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    suspend fun fetchLatestGitHubRelease(
+        owner: String = GITHUB_OWNER,
+        repo: String = GITHUB_REPO
+    ): Result<GitHubReleaseInfo> {
+        return fetchLatestGitHubDualRelease(owner, repo).mapCatching { dual ->
+            dual.employeeRelease ?: dual.adminRelease
+                ?: throw IllegalStateException("Latest GitHub release (${dual.tagName}) does not contain an .apk asset.")
         }
     }
 
@@ -300,7 +409,7 @@ object AppUpdateManager {
             if (!updatesDir.exists()) return
             updatesDir.listFiles()?.forEach { file ->
                 if (!file.isFile) return@forEach
-                val match = Regex("VVDC_NTSC_v(\\d+)\\.apk").matchEntire(file.name)
+                val match = Regex("VVDC_NTSC_(?:(?:Admin|Staff)_)?v(\\d+)\\.apk").matchEntire(file.name)
                 val fileVer = match?.groupValues?.getOrNull(1)?.toLongOrNull()
                 if (file.name.endsWith(".part") || (fileVer != null && fileVer <= currentCode)) {
                     file.delete()
@@ -341,8 +450,9 @@ object AppUpdateManager {
                 }
             }
 
-            val finalFile = File(updatesDir, "VVDC_NTSC_v${versionCode}.apk")
-            val partFile = File(updatesDir, "VVDC_NTSC_v${versionCode}.apk.part")
+            val variantPrefix = if (BuildConfig.IS_ADMIN_APP) "Admin" else "Staff"
+            val finalFile = File(updatesDir, "VVDC_NTSC_${variantPrefix}_v${versionCode}.apk")
+            val partFile = File(updatesDir, "VVDC_NTSC_${variantPrefix}_v${versionCode}.apk.part")
 
             var currentUrl = downloadUrl.trim()
             var redirectCount = 0

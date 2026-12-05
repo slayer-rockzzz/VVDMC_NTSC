@@ -734,6 +734,85 @@ class StaffModelTest {
         assertEquals(1L, last.session.id)
         assertEquals(2025, last.year)
     }
+
+    @Test
+    fun testDualApkGitHubReleaseParsingAndTargets() {
+        assertEquals("app_update_config", com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.EMPLOYEE.firestoreDocId)
+        assertEquals("app_update_config_admin", com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.ADMIN.firestoreDocId)
+
+        val empSha = "1".repeat(64)
+        val adminSha = "2".repeat(64)
+        val dualBody = """
+            Automated signed release builds from GitHub Actions.
+
+            - **Version Name:** `1.4.0`
+            - **Version Code:** `10400`
+            - **Employee APK SHA-256:** `$empSha`
+            - **Admin APK SHA-256:** `$adminSha`
+
+            Split Admin and Employee apps.
+        """.trimIndent()
+
+        val parsedDual = com.uom.vvdmc.ntsc.util.AppUpdateManager.buildGitHubDualReleaseInfo(
+            tagName = "v1.4.0",
+            releaseName = "NTSC v1.4.0 (build 10400)",
+            body = dualBody,
+            apkAssets = listOf(
+                com.uom.vvdmc.ntsc.util.AppUpdateManager.ReleaseApkAsset(
+                    name = "ntsc-employee-release.apk",
+                    downloadUrl = "https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.4.0/ntsc-employee-release.apk",
+                    sizeBytes = 17_000_000L
+                ),
+                com.uom.vvdmc.ntsc.util.AppUpdateManager.ReleaseApkAsset(
+                    name = "ntsc-admin-release.apk",
+                    downloadUrl = "https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.4.0/ntsc-admin-release.apk",
+                    sizeBytes = 17_500_000L
+                )
+            )
+        ).getOrThrow()
+
+        assertEquals("1.4.0", parsedDual.versionName)
+        assertEquals(10400L, parsedDual.versionCode)
+        assertEquals("Split Admin and Employee apps.", parsedDual.releaseNotes)
+
+        val emp = parsedDual.releaseFor(com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.EMPLOYEE)!!
+        assertEquals("ntsc-employee-release.apk", emp.assetName)
+        assertEquals(empSha, emp.sha256)
+        assertEquals(17_000_000L, emp.assetSizeBytes)
+
+        val admin = parsedDual.releaseFor(com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.ADMIN)!!
+        assertEquals("ntsc-admin-release.apk", admin.assetName)
+        assertEquals(adminSha, admin.sha256)
+        assertEquals(17_500_000L, admin.assetSizeBytes)
+
+        // Legacy single-APK release backward compatibility
+        val legacyBody = """
+            Automated signed release build from GitHub Actions.
+
+            - **Version Name:** `1.3.2`
+            - **Version Code:** `10302`
+            - **APK SHA-256:** `${"a".repeat(64)}`
+        """.trimIndent()
+        val legacyDual = com.uom.vvdmc.ntsc.util.AppUpdateManager.buildGitHubDualReleaseInfo(
+            tagName = "v1.3.2",
+            releaseName = "NTSC v1.3.2 (build 10302)",
+            body = legacyBody,
+            apkAssets = listOf(
+                com.uom.vvdmc.ntsc.util.AppUpdateManager.ReleaseApkAsset(
+                    name = "app-release.apk",
+                    downloadUrl = "https://github.com/slayer-rockzzz/VVDMC_NTSC/releases/download/v1.3.2/app-release.apk",
+                    sizeBytes = 18_000_000L
+                )
+            )
+        ).getOrThrow()
+
+        val legacyEmp = legacyDual.releaseFor(com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.EMPLOYEE)!!
+        assertEquals("1.3.2", legacyEmp.versionName)
+        assertEquals(10302L, legacyEmp.versionCode)
+        assertEquals("a".repeat(64), legacyEmp.sha256)
+        assertEquals("app-release.apk", legacyEmp.assetName)
+        assertEquals(null, legacyDual.releaseFor(com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.ADMIN))
+    }
 }
 
 
