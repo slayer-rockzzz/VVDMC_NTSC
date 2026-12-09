@@ -43,7 +43,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -83,6 +87,7 @@ import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
+import com.uom.vvdmc.ntsc.util.IndianTimeHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -775,6 +780,31 @@ fun EmployeeListScreen(
 
     // Staff Quick Stats Dialog
     employeeForStats?.let { emp ->
+        val empMonths = remember(allSessions) { allSessions.map { it.monthYear }.distinct() }
+        val empYears = remember(allSessions) { IndianTimeHelper.getAvailableYears(allSessions) }
+        var statsFilterMode by remember(emp.id) { mutableStateOf("All") } // "All", "Yearly", "Monthly"
+        var selectedStatsMonth by remember(emp.id, empMonths) { mutableStateOf(empMonths.firstOrNull() ?: "") }
+        var selectedStatsYear by remember(emp.id, empYears) { mutableStateOf(empYears.firstOrNull() ?: "") }
+        var statsMonthDropdownExpanded by remember(emp.id) { mutableStateOf(false) }
+        var statsYearDropdownExpanded by remember(emp.id) { mutableStateOf(false) }
+
+        val statsSessions = remember(allSessions, statsFilterMode, selectedStatsMonth, selectedStatsYear) {
+            when (statsFilterMode) {
+                "Yearly" -> if (selectedStatsYear.isBlank()) allSessions else allSessions.filter {
+                    IndianTimeHelper.getSessionYear(it).toString() == selectedStatsYear
+                }
+                "Monthly" -> if (selectedStatsMonth.isBlank()) allSessions else allSessions.filter {
+                    it.monthYear == selectedStatsMonth
+                }
+                else -> allSessions
+            }
+        }
+        val statsScopeLabel = when (statsFilterMode) {
+            "Yearly" -> "Year ${selectedStatsYear.ifBlank { "All" }}"
+            "Monthly" -> selectedStatsMonth.ifBlank { "All Months" }
+            else -> "All Recorded Weeks"
+        }
+
         var totalDays = 0
         var totalEarned = 0L
         var paidEarned = 0L
@@ -782,7 +812,7 @@ fun EmployeeListScreen(
         var weeksParticipated = 0
         var appealsCount = 0
 
-        for (sess in allSessions) {
+        for (sess in statsSessions) {
             val matchEntry = allSessionEntries[sess.id]?.firstOrNull { it.employee.id == emp.id }
             if (matchEntry != null) {
                 weeksParticipated++
@@ -810,13 +840,96 @@ fun EmployeeListScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("All", "Yearly", "Monthly").forEach { mode ->
+                            FilterChip(
+                                selected = statsFilterMode == mode,
+                                onClick = {
+                                    AppHaptics.performHaptic(context)
+                                    statsFilterMode = mode
+                                },
+                                label = { Text(mode, fontSize = 11.5.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (statsFilterMode == "Yearly" && empYears.isNotEmpty()) {
+                        ExposedDropdownMenuBox(
+                            expanded = statsYearDropdownExpanded,
+                            onExpandedChange = { statsYearDropdownExpanded = !statsYearDropdownExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = selectedStatsYear,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Select Year") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = statsYearDropdownExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = statsYearDropdownExpanded,
+                                onDismissRequest = { statsYearDropdownExpanded = false }
+                            ) {
+                                empYears.forEach { yr ->
+                                    DropdownMenuItem(
+                                        text = { Text(yr, fontWeight = FontWeight.SemiBold) },
+                                        onClick = {
+                                            AppHaptics.performHaptic(context)
+                                            selectedStatsYear = yr
+                                            statsYearDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else if (statsFilterMode == "Monthly" && empMonths.isNotEmpty()) {
+                        ExposedDropdownMenuBox(
+                            expanded = statsMonthDropdownExpanded,
+                            onExpandedChange = { statsMonthDropdownExpanded = !statsMonthDropdownExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = selectedStatsMonth,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Select Month") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = statsMonthDropdownExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = statsMonthDropdownExpanded,
+                                onDismissRequest = { statsMonthDropdownExpanded = false }
+                            ) {
+                                empMonths.forEach { m ->
+                                    DropdownMenuItem(
+                                        text = { Text(m, fontWeight = FontWeight.SemiBold) },
+                                        onClick = {
+                                            AppHaptics.performHaptic(context)
+                                            selectedStatsMonth = m
+                                            statsMonthDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Multi-Week Summary ($weeksParticipated weeks)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text("$statsScopeLabel ($weeksParticipated weeks)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                             Text("Total Days Attended: $totalDays days", fontSize = 13.sp)
                             Text("Total Remuneration: ₹ $totalEarned", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
                         }
@@ -861,15 +974,16 @@ fun EmployeeListScreen(
                                         PdfGenerator.generateStaffStatementPdf(
                                             context = context,
                                             employee = emp,
-                                            sessions = allSessions,
-                                            allSessionEntries = allSessionEntries
+                                            sessions = statsSessions,
+                                            allSessionEntries = allSessionEntries,
+                                            scopeLabel = statsScopeLabel
                                         )
                                     }
                                     ActivityLogger.log(
                                         context = context,
                                         category = LogCategory.SETTINGS_EXPORT,
                                         action = "Staff Statement PDF Viewed",
-                                        details = "Opened remuneration statement for ${emp.name}",
+                                        details = "Opened $statsScopeLabel statement for ${emp.name}",
                                         targetEmployee = emp
                                     )
                                     PdfGenerator.openPdfInExternalViewer(context, pdf)
@@ -890,15 +1004,16 @@ fun EmployeeListScreen(
                                         PdfGenerator.generateStaffStatementPdf(
                                             context = context,
                                             employee = emp,
-                                            sessions = allSessions,
-                                            allSessionEntries = allSessionEntries
+                                            sessions = statsSessions,
+                                            allSessionEntries = allSessionEntries,
+                                            scopeLabel = statsScopeLabel
                                         )
                                     }
                                     ActivityLogger.log(
                                         context = context,
                                         category = LogCategory.SETTINGS_EXPORT,
                                         action = "Staff Statement PDF Shared",
-                                        details = "Shared remuneration statement for ${emp.name}",
+                                        details = "Shared $statsScopeLabel statement for ${emp.name}",
                                         targetEmployee = emp
                                     )
                                     PdfGenerator.sharePdf(context, pdf)

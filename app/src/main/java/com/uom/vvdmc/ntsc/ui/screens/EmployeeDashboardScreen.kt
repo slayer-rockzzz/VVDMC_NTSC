@@ -2,9 +2,7 @@ package com.uom.vvdmc.ntsc.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,68 +29,58 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pending
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PriceCheck
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
-import java.util.Locale
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.uom.vvdmc.ntsc.data.model.AttendanceSession
 import com.uom.vvdmc.ntsc.data.model.Employee
 import com.uom.vvdmc.ntsc.data.model.HelpdeskConfig
 import com.uom.vvdmc.ntsc.data.model.StaffAttendanceEntry
+import com.uom.vvdmc.ntsc.ui.theme.LocalIsDarkTheme
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.FirebaseSyncManager
 import com.uom.vvdmc.ntsc.util.IndianNumberToWordsHelper
 import com.uom.vvdmc.ntsc.util.IndianTimeHelper
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -654,6 +644,11 @@ fun EmployeeMarkAttendanceView(
     }
 }
 
+private enum class SalaryFilterMode(val label: String) {
+    MONTHLY("Monthly"),
+    YEARLY("Yearly")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmployeeSalaryTrackerView(
@@ -668,6 +663,8 @@ fun EmployeeSalaryTrackerView(
     var showAppealDialogForSession by remember { mutableStateOf<AttendanceSession?>(null) }
     var appealNoteInput by remember { mutableStateOf("") }
 
+    var filterMode by remember { mutableStateOf(SalaryFilterMode.MONTHLY) }
+
     // Unique months list
     val allMonths = remember(allSessions) {
         allSessions.map { it.monthYear }.distinct()
@@ -675,16 +672,36 @@ fun EmployeeSalaryTrackerView(
     var selectedMonth by remember(allMonths) { mutableStateOf(allMonths.firstOrNull() ?: "") }
     var monthDropdownExpanded by remember { mutableStateOf(false) }
 
-    // Filter sessions by selected month
-    val filteredSessions = remember(allSessions, selectedMonth) {
-        if (selectedMonth.isBlank()) allSessions else allSessions.filter { it.monthYear == selectedMonth }
+    // Unique years list (newest first)
+    val allYears = remember(allSessions) {
+        IndianTimeHelper.getAvailableYears(allSessions)
+    }
+    var selectedYear by remember(allYears) { mutableStateOf(allYears.firstOrNull() ?: "") }
+    var yearDropdownExpanded by remember { mutableStateOf(false) }
+
+    val isYearly = filterMode == SalaryFilterMode.YEARLY
+    val activePeriodLabel = if (isYearly) {
+        selectedYear.ifBlank { "ALL" }
+    } else {
+        selectedMonth.ifBlank { "ALL" }
     }
 
-    var monthlyEarnedTotal = 0.0
-    var monthlyPaidAmount = 0.0
-    var monthlyUnpaidAmount = 0.0
-    var monthlyPaidWeeks = 0
-    var monthlyUnpaidWeeks = 0
+    // Filter sessions by selected month or year
+    val filteredSessions = remember(allSessions, filterMode, selectedMonth, selectedYear) {
+        if (filterMode == SalaryFilterMode.YEARLY) {
+            if (selectedYear.isBlank()) allSessions
+            else allSessions.filter { IndianTimeHelper.getSessionYear(it).toString() == selectedYear }
+        } else {
+            if (selectedMonth.isBlank()) allSessions
+            else allSessions.filter { it.monthYear == selectedMonth }
+        }
+    }
+
+    var earnedTotal = 0.0
+    var paidAmount = 0.0
+    var unpaidAmount = 0.0
+    var paidWeeks = 0
+    var unpaidWeeks = 0
 
     val filteredDetails = filteredSessions.map { sess ->
         val entries = allSessionEntries[sess.id] ?: emptyList()
@@ -692,16 +709,31 @@ fun EmployeeSalaryTrackerView(
         val days = empEntry?.daysAttended ?: 0
         val earned = days * sess.effectiveRateFor(employee)
 
-        monthlyEarnedTotal += earned
+        earnedTotal += earned
         if (sess.isPaid) {
-            monthlyPaidAmount += earned
-            monthlyPaidWeeks++
+            paidAmount += earned
+            paidWeeks++
         } else {
-            monthlyUnpaidAmount += earned
-            monthlyUnpaidWeeks++
+            unpaidAmount += earned
+            unpaidWeeks++
         }
 
         Triple(sess, empEntry, earned)
+    }
+
+    // Month-by-month breakdown when in Yearly mode
+    val monthlyBreakdownForYear = remember(isYearly, filteredDetails) {
+        if (!isYearly) {
+            emptyList()
+        } else {
+            filteredDetails
+                .groupBy { (sess, _, _) -> sess.monthYear }
+                .map { (monthYear, items) ->
+                    val days = items.sumOf { (_, entry, _) -> entry?.daysAttended ?: 0 }
+                    val amt = items.sumOf { (_, _, earned) -> earned }
+                    Triple(monthYear, days, amt)
+                }
+        }
     }
 
     LazyColumn(
@@ -710,42 +742,104 @@ fun EmployeeSalaryTrackerView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (allMonths.size > 1) {
-            item {
-                // Month Selector Dropdown
-                ExposedDropdownMenuBox(
-                    expanded = monthDropdownExpanded,
-                    onExpandedChange = { monthDropdownExpanded = !monthDropdownExpanded },
-                    modifier = Modifier.fillMaxWidth()
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = selectedMonth,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Select Month for Salary Report") },
-                        leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = monthDropdownExpanded) },
-                        modifier = Modifier
-                            .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary
+                    SalaryFilterMode.entries.forEach { mode ->
+                        androidx.compose.material3.FilterChip(
+                            selected = filterMode == mode,
+                            onClick = {
+                                AppHaptics.performHaptic(context)
+                                filterMode = mode
+                            },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
                         )
-                    )
+                    }
+                }
 
-                    ExposedDropdownMenu(
+                if (!isYearly && allMonths.isNotEmpty()) {
+                    // Month Selector Dropdown
+                    ExposedDropdownMenuBox(
                         expanded = monthDropdownExpanded,
-                        onDismissRequest = { monthDropdownExpanded = false }
+                        onExpandedChange = { monthDropdownExpanded = !monthDropdownExpanded },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        allMonths.forEach { m ->
-                            DropdownMenuItem(
-                                text = { Text(m, fontWeight = FontWeight.Bold) },
-                                onClick = {
-                                    AppHaptics.performHaptic(context)
-                                    selectedMonth = m
-                                    monthDropdownExpanded = false
-                                }
+                        OutlinedTextField(
+                            value = selectedMonth,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Select Month for Salary Report") },
+                            leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = monthDropdownExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary
                             )
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = monthDropdownExpanded,
+                            onDismissRequest = { monthDropdownExpanded = false }
+                        ) {
+                            allMonths.forEach { m ->
+                                DropdownMenuItem(
+                                    text = { Text(m, fontWeight = FontWeight.Bold) },
+                                    onClick = {
+                                        AppHaptics.performHaptic(context)
+                                        selectedMonth = m
+                                        monthDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else if (isYearly && allYears.isNotEmpty()) {
+                    // Year Selector Dropdown
+                    ExposedDropdownMenuBox(
+                        expanded = yearDropdownExpanded,
+                        onExpandedChange = { yearDropdownExpanded = !yearDropdownExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedYear,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Select Year for Salary Report") },
+                            leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = yearDropdownExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = yearDropdownExpanded,
+                            onDismissRequest = { yearDropdownExpanded = false }
+                        ) {
+                            allYears.forEach { yr ->
+                                DropdownMenuItem(
+                                    text = { Text(yr, fontWeight = FontWeight.Bold) },
+                                    onClick = {
+                                        AppHaptics.performHaptic(context)
+                                        selectedYear = yr
+                                        yearDropdownExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -753,7 +847,7 @@ fun EmployeeSalaryTrackerView(
         }
 
         item {
-            // Monthly Salary Overview Card
+            // Salary Overview Card (Monthly or Yearly)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -769,7 +863,11 @@ fun EmployeeSalaryTrackerView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "MONTHLY SALARY EARNED (${selectedMonth.ifBlank { "ALL" }})",
+                            text = if (isYearly) {
+                                "YEARLY SALARY EARNED ($activePeriodLabel)"
+                            } else {
+                                "MONTHLY SALARY EARNED ($activePeriodLabel)"
+                            },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
@@ -782,7 +880,7 @@ fun EmployeeSalaryTrackerView(
                     }
 
                     Text(
-                        text = "₹${String.format(Locale.US, "%.2f", monthlyEarnedTotal)}",
+                        text = "₹${String.format(Locale.US, "%.2f", earnedTotal)}",
                         fontSize = 28.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -790,7 +888,7 @@ fun EmployeeSalaryTrackerView(
                     )
 
                     Text(
-                        text = IndianNumberToWordsHelper.convertToWords(monthlyEarnedTotal),
+                        text = IndianNumberToWordsHelper.convertToWords(earnedTotal),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
                     )
@@ -814,8 +912,8 @@ fun EmployeeSalaryTrackerView(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text("Received / Paid", fontSize = 11.sp, color = paidCardFg, fontWeight = FontWeight.Bold)
-                                Text("₹${monthlyPaidAmount.toInt()}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = paidCardFg)
-                                Text("$monthlyPaidWeeks Weeks", fontSize = 10.sp, color = paidCardFg)
+                                Text("₹${paidAmount.toInt()}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = paidCardFg)
+                                Text("$paidWeeks Weeks", fontSize = 10.sp, color = paidCardFg)
                             }
                         }
 
@@ -826,8 +924,71 @@ fun EmployeeSalaryTrackerView(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text("Pending / Unpaid", fontSize = 11.sp, color = pendingCardFg, fontWeight = FontWeight.Bold)
-                                Text("₹${monthlyUnpaidAmount.toInt()}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = pendingCardFg)
-                                Text("$monthlyUnpaidWeeks Weeks", fontSize = 10.sp, color = pendingCardFg)
+                                Text("₹${unpaidAmount.toInt()}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = pendingCardFg)
+                                Text("$unpaidWeeks Weeks", fontSize = 10.sp, color = pendingCardFg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isYearly && monthlyBreakdownForYear.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Month-by-Month Summary ($selectedYear)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        monthlyBreakdownForYear.forEach { (monthLabel, days, amt) ->
+                            Surface(
+                                onClick = {
+                                    AppHaptics.performHaptic(context)
+                                    selectedMonth = monthLabel
+                                    filterMode = SalaryFilterMode.MONTHLY
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = monthLabel,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "$days duty days • Tap to view month",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = "₹${amt.toInt()}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }
@@ -837,7 +998,11 @@ fun EmployeeSalaryTrackerView(
 
         item {
             Text(
-                text = "Weekly Breakdown for ${selectedMonth.ifBlank { "All Months" }}",
+                text = if (isYearly) {
+                    "Weekly Breakdown for ${selectedYear.ifBlank { "All Years" }} (${filteredDetails.size} weeks)"
+                } else {
+                    "Weekly Breakdown for ${selectedMonth.ifBlank { "All Months" }}"
+                },
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.primary

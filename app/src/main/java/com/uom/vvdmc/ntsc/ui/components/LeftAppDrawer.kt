@@ -266,7 +266,7 @@ fun LeftAppDrawer(
                             )
                             DrawerActionItem(
                                 icon = Icons.Default.Payments,
-                                label = "Monthly Consolidated Report",
+                                label = "Monthly & Yearly Report",
                                 onClick = onOpenMonthlySummary
                             )
                             DrawerActionItem(

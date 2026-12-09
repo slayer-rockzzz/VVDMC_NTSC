@@ -813,6 +813,33 @@ class StaffModelTest {
         assertEquals("app-release.apk", legacyEmp.assetName)
         assertEquals(null, legacyDual.releaseFor(com.uom.vvdmc.ntsc.data.model.AppUpdateTarget.ADMIN))
     }
+
+    @Test
+    fun testSessionYearAndAvailableYearsExtraction() {
+        val crossYear2025 = AttendanceSession(
+            id = 1L,
+            dateColumns = listOf("30", "31", "01", "02", "03", "04", "05"),
+            monthYear = "JANUARY 2025",
+            sundayDate = "05"
+        )
+        val oct2026 = AttendanceSession(
+            id = 2L,
+            dateColumns = listOf("12", "13", "14", "15", "16", "17", "18"),
+            monthYear = "OCTOBER 2026",
+            sundayDate = "18"
+        )
+        val nov2026 = AttendanceSession(
+            id = 3L,
+            dateColumns = listOf("02", "03", "04", "05", "06", "07", "08"),
+            monthYear = "NOVEMBER 2026",
+            sundayDate = "08"
+        )
+
+        assertEquals(2025, IndianTimeHelper.extractYearFromMonthYear("JANUARY 2025"))
+        assertEquals(2025, IndianTimeHelper.getSessionYear(crossYear2025))
+        assertEquals(2026, IndianTimeHelper.getSessionYear(oct2026))
+        assertEquals(listOf("2026", "2025"), IndianTimeHelper.getAvailableYears(listOf(crossYear2025, oct2026, nov2026)))
+    }
 }
 
 

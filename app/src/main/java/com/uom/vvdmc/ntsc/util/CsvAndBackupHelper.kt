@@ -564,13 +564,15 @@ object CsvAndBackupHelper {
         monthYear: String,
         monthSessions: List<AttendanceSession>,
         allSessionEntries: Map<Long, List<StaffAttendanceEntry>>,
-        employees: List<Employee>
+        employees: List<Employee>,
+        isYearly: Boolean = false
     ): File {
         val dir = getVvdcBackupDirectory(context)
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ENGLISH).format(Date())
         val sanitized = monthYear.replace(" ", "_").replace("/", "-")
-        val permFile = File(dir, "Monthly_Summary_${sanitized}_${timestamp}.csv")
-        val cacheFile = File(context.cacheDir, "Monthly_Summary_${sanitized}.csv")
+        val filePrefix = if (isYearly) "Yearly_Summary" else "Monthly_Summary"
+        val permFile = File(dir, "${filePrefix}_${sanitized}_${timestamp}.csv")
+        val cacheFile = File(context.cacheDir, "${filePrefix}_${sanitized}.csv")
 
         val csvContent = buildString {
             val weekHeaders = monthSessions.joinToString(",") { "\"${IndianTimeHelper.formatSessionWeekRange(it)}\"" }

@@ -606,7 +606,7 @@ fun PaymentBillScreen(
                 ) {
                     Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Monthly", fontSize = 11.sp)
+                    Text("Monthly / Yearly", fontSize = 11.sp)
                 }
 
                 OutlinedButton(

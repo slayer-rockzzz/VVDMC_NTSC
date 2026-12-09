@@ -102,6 +102,23 @@ object IndianTimeHelper {
         return getWeekInfoFromCalendar(cal)
     }
 
+    fun extractYearFromMonthYear(monthYear: String): Int? {
+        return Regex("""\b(\d{4})\b""").find(monthYear.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    fun getSessionYear(session: AttendanceSession): Int {
+        extractYearFromMonthYear(session.monthYear)?.let { return it }
+        val monday = parseMondayFromSession(session)
+        if (monday != null) {
+            return (monday.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 6) }.get(Calendar.YEAR)
+        }
+        return Calendar.getInstance(IST).get(Calendar.YEAR)
+    }
+
+    fun getAvailableYears(sessions: List<AttendanceSession>): List<String> {
+        return sessions.map { getSessionYear(it) }.distinct().sortedDescending().map { it.toString() }
+    }
+
     sealed class SessionTimelineItem {
         data class Existing(
             val session: AttendanceSession,

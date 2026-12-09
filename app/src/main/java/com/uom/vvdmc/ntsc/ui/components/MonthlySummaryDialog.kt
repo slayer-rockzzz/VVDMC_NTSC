@@ -28,6 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,10 +67,16 @@ import com.uom.vvdmc.ntsc.util.ActivityLogger
 import com.uom.vvdmc.ntsc.util.AppHaptics
 import com.uom.vvdmc.ntsc.util.CsvAndBackupHelper
 import com.uom.vvdmc.ntsc.util.IndianNumberToWordsHelper
+import com.uom.vvdmc.ntsc.util.IndianTimeHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+
+private enum class SummaryFilterMode(val label: String) {
+    MONTHLY("Monthly"),
+    YEARLY("Yearly")
+}
 
 private data class MonthlyEmployeeSummary(
     val employee: Employee,
@@ -92,6 +99,8 @@ fun MonthlySummaryDialog(
     val coroutineScope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
 
+    var filterMode by remember { mutableStateOf(SummaryFilterMode.MONTHLY) }
+
     val availableMonths = remember(allSessions) {
         allSessions.map { it.monthYear }.distinct().ifEmpty { listOf(initialMonthYear) }
     }
@@ -102,28 +111,48 @@ fun MonthlySummaryDialog(
     }
     var monthDropdownExpanded by remember { mutableStateOf(false) }
 
-    val monthSessions = remember(allSessions, selectedMonth) {
-        allSessions.filter { it.monthYear == selectedMonth }
+    val availableYears = remember(allSessions, initialMonthYear) {
+        IndianTimeHelper.getAvailableYears(allSessions).ifEmpty {
+            listOf((IndianTimeHelper.extractYearFromMonthYear(initialMonthYear) ?: 2026).toString())
+        }
+    }
+    var selectedYear by remember(availableYears) {
+        val initYr = IndianTimeHelper.extractYearFromMonthYear(initialMonthYear)?.toString()
+        mutableStateOf(
+            if (initYr != null && initYr in availableYears) initYr else availableYears.first()
+        )
+    }
+    var yearDropdownExpanded by remember { mutableStateOf(false) }
+
+    val isYearly = filterMode == SummaryFilterMode.YEARLY
+    val activePeriodLabel = if (isYearly) selectedYear else selectedMonth
+
+    val periodSessions = remember(allSessions, filterMode, selectedMonth, selectedYear) {
+        if (filterMode == SummaryFilterMode.YEARLY) {
+            allSessions.filter { IndianTimeHelper.getSessionYear(it).toString() == selectedYear }
+        } else {
+            allSessions.filter { it.monthYear == selectedMonth }
+        }
     }
 
-    val relevantEmployees = remember(monthSessions, allSessionEntries, employees) {
-        if (monthSessions.isEmpty()) {
+    val relevantEmployees = remember(periodSessions, allSessionEntries, employees) {
+        if (periodSessions.isEmpty()) {
             employees.filter { it.isActive }
         } else {
             employees.filter { emp ->
-                monthSessions.any { sess ->
+                periodSessions.any { sess ->
                     (allSessionEntries[sess.id] ?: emptyList()).any { it.employee.id == emp.id }
                 }
             }
         }
     }
 
-    val summaries = remember(monthSessions, allSessionEntries, relevantEmployees) {
+    val summaries = remember(periodSessions, allSessionEntries, relevantEmployees) {
         relevantEmployees.map { emp ->
             var totalDays = 0
             var paidAmt = 0.0
             var pendingAmt = 0.0
-            for (sess in monthSessions) {
+            for (sess in periodSessions) {
                 val entry = (allSessionEntries[sess.id] ?: emptyList()).firstOrNull { it.employee.id == emp.id }
                 val d = entry?.daysAttended ?: 0
                 totalDays += d
@@ -140,8 +169,8 @@ fun MonthlySummaryDialog(
         }
     }
 
-    val totalWeeks = monthSessions.size
-    val paidWeeks = monthSessions.count { it.isPaid }
+    val totalWeeks = periodSessions.size
+    val paidWeeks = periodSessions.count { it.isPaid }
     val unpaidWeeks = totalWeeks - paidWeeks
     val grandTotalDays = summaries.sumOf { it.totalDays }
     val grandTotalPaid = summaries.sumOf { it.paidAmount }
@@ -170,12 +199,12 @@ fun MonthlySummaryDialog(
                         title = {
                             Column {
                                 Text(
-                                    text = "Monthly Consolidated Report",
+                                    text = if (isYearly) "Yearly Consolidated Report" else "Monthly Consolidated Report",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.5.sp
                                 )
                                 Text(
-                                    text = "$selectedMonth • $totalWeeks Week${if (totalWeeks == 1) "" else "s"}",
+                                    text = "$activePeriodLabel • $totalWeeks Week${if (totalWeeks == 1) "" else "s"}",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                                 )
@@ -202,40 +231,102 @@ fun MonthlySummaryDialog(
                     contentPadding = PaddingValues(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Month Selector
+                    // Monthly / Yearly Filter Toggle + Selector
                     item {
-                        ExposedDropdownMenuBox(
-                            expanded = monthDropdownExpanded,
-                            onExpandedChange = { monthDropdownExpanded = !monthDropdownExpanded },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedTextField(
-                                value = selectedMonth,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Select Month") },
-                                leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = monthDropdownExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                                    .fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary
-                                )
-                            )
-                            ExposedDropdownMenu(
-                                expanded = monthDropdownExpanded,
-                                onDismissRequest = { monthDropdownExpanded = false }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                availableMonths.forEach { m ->
-                                    DropdownMenuItem(
-                                        text = { Text(m, fontWeight = FontWeight.SemiBold) },
+                                SummaryFilterMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = filterMode == mode,
                                         onClick = {
                                             AppHaptics.performHaptic(context)
-                                            selectedMonth = m
-                                            monthDropdownExpanded = false
-                                        }
+                                            filterMode = mode
+                                        },
+                                        label = {
+                                            Text(
+                                                text = mode.label,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+
+                            if (!isYearly) {
+                                ExposedDropdownMenuBox(
+                                    expanded = monthDropdownExpanded,
+                                    onExpandedChange = { monthDropdownExpanded = !monthDropdownExpanded },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedMonth,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Select Month") },
+                                        leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = monthDropdownExpanded) },
+                                        modifier = Modifier
+                                            .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth(),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = monthDropdownExpanded,
+                                        onDismissRequest = { monthDropdownExpanded = false }
+                                    ) {
+                                        availableMonths.forEach { m ->
+                                            DropdownMenuItem(
+                                                text = { Text(m, fontWeight = FontWeight.SemiBold) },
+                                                onClick = {
+                                                    AppHaptics.performHaptic(context)
+                                                    selectedMonth = m
+                                                    monthDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                ExposedDropdownMenuBox(
+                                    expanded = yearDropdownExpanded,
+                                    onExpandedChange = { yearDropdownExpanded = !yearDropdownExpanded },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedYear,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Select Year") },
+                                        leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = yearDropdownExpanded) },
+                                        modifier = Modifier
+                                            .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth(),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = yearDropdownExpanded,
+                                        onDismissRequest = { yearDropdownExpanded = false }
+                                    ) {
+                                        availableYears.forEach { yr ->
+                                            DropdownMenuItem(
+                                                text = { Text(yr, fontWeight = FontWeight.SemiBold) },
+                                                onClick = {
+                                                    AppHaptics.performHaptic(context)
+                                                    selectedYear = yr
+                                                    yearDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -256,7 +347,7 @@ fun MonthlySummaryDialog(
                                 ) {
                                     Column {
                                         Text(
-                                            text = "MONTHLY TOTAL PAYABLE",
+                                            text = if (isYearly) "YEARLY TOTAL PAYABLE ($selectedYear)" else "MONTHLY TOTAL PAYABLE",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
@@ -332,6 +423,7 @@ fun MonthlySummaryDialog(
 
                     // Export Actions Row
                     item {
+                        val scopeName = if (isYearly) "Yearly" else "Monthly"
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -342,14 +434,14 @@ fun MonthlySummaryDialog(
                                     coroutineScope.launch {
                                         val file = withContext(Dispatchers.IO) {
                                             PdfGenerator.generateMonthlySummaryPdf(
-                                                context, selectedMonth, monthSessions, allSessionEntries, employees
+                                                context, activePeriodLabel, periodSessions, allSessionEntries, employees, isYearly = isYearly
                                             )
                                         }
                                         ActivityLogger.log(
                                             context = context,
                                             category = LogCategory.SETTINGS_EXPORT,
-                                            action = "Monthly Report PDF Previewed",
-                                            details = "$selectedMonth ($totalWeeks weeks, $grandTotalDays days, ₹${grandTotalAmount.toInt()})"
+                                            action = "$scopeName Report PDF Previewed",
+                                            details = "$activePeriodLabel ($totalWeeks weeks, $grandTotalDays days, ₹${grandTotalAmount.toInt()})"
                                         )
                                         PdfGenerator.openPdfInExternalViewer(context, file)
                                     }
@@ -367,14 +459,14 @@ fun MonthlySummaryDialog(
                                     coroutineScope.launch {
                                         val file = withContext(Dispatchers.IO) {
                                             PdfGenerator.generateMonthlySummaryPdf(
-                                                context, selectedMonth, monthSessions, allSessionEntries, employees
+                                                context, activePeriodLabel, periodSessions, allSessionEntries, employees, isYearly = isYearly
                                             )
                                         }
                                         ActivityLogger.log(
                                             context = context,
                                             category = LogCategory.SETTINGS_EXPORT,
-                                            action = "Monthly Report PDF Shared",
-                                            details = "$selectedMonth ($totalWeeks weeks, $grandTotalDays days, ₹${grandTotalAmount.toInt()})"
+                                            action = "$scopeName Report PDF Shared",
+                                            details = "$activePeriodLabel ($totalWeeks weeks, $grandTotalDays days, ₹${grandTotalAmount.toInt()})"
                                         )
                                         PdfGenerator.sharePdf(context, file)
                                     }
@@ -392,14 +484,14 @@ fun MonthlySummaryDialog(
                                     coroutineScope.launch {
                                         val csv = withContext(Dispatchers.IO) {
                                             CsvAndBackupHelper.exportMonthlySummaryCsv(
-                                                context, selectedMonth, monthSessions, allSessionEntries, employees
+                                                context, activePeriodLabel, periodSessions, allSessionEntries, employees, isYearly = isYearly
                                             )
                                         }
                                         ActivityLogger.log(
                                             context = context,
                                             category = LogCategory.SETTINGS_EXPORT,
-                                            action = "Monthly Report CSV Exported",
-                                            details = "$selectedMonth ($totalWeeks weeks, ${employees.size} staff)"
+                                            action = "$scopeName Report CSV Exported",
+                                            details = "$activePeriodLabel ($totalWeeks weeks, ${relevantEmployees.size} staff)"
                                         )
                                         PdfGenerator.sharePdf(context, csv)
                                     }

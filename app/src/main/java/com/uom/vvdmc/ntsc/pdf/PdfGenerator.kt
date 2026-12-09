@@ -1181,14 +1181,15 @@ object PdfGenerator {
     }
 
     /**
-     * Generates a Consolidated Monthly Attendance & Remuneration Summary PDF (A4 Landscape).
+     * Generates a Consolidated Monthly or Yearly Attendance & Remuneration Summary PDF (A4 Landscape).
      */
     fun generateMonthlySummaryPdf(
         context: Context,
         monthYear: String,
         monthSessions: List<AttendanceSession>,
         allSessionEntries: Map<Long, List<StaffAttendanceEntry>>,
-        employees: List<com.uom.vvdmc.ntsc.data.model.Employee>
+        employees: List<com.uom.vvdmc.ntsc.data.model.Employee>,
+        isYearly: Boolean = false
     ): File {
         val doc = PdfDocument()
         val pageWidth = 842
@@ -1307,9 +1308,12 @@ object PdfGenerator {
             val page = doc.startPage(pageInfo)
             val canvas = page.canvas
 
+            val scopeUpper = if (isYearly) "YEARLY" else "MONTHLY"
+            val scopeTitle = if (isYearly) "Yearly" else "Monthly"
+
             canvas.drawText(profile.collegeName.uppercase(), (leftMargin + rightMargin) / 2f, 36f, titlePaint)
             canvas.drawText(
-                "CONSOLIDATED MONTHLY SUMMARY — $monthYear",
+                "CONSOLIDATED $scopeUpper SUMMARY — $monthYear",
                 (leftMargin + rightMargin) / 2f,
                 54f,
                 boldPaint.apply { textSize = 12f }
@@ -1370,7 +1374,7 @@ object PdfGenerator {
 
                 boldPaint.textSize = 10f
                 val totalBase = curY + 19f
-                canvas.drawText("MONTHLY TOTAL", (xPos[0] + xPos[5]) / 2f, totalBase, boldPaint)
+                canvas.drawText("$scopeUpper TOTAL", (xPos[0] + xPos[5]) / 2f, totalBase, boldPaint)
                 canvas.drawText(grandTotalDays.toString(), (xPos[5] + xPos[6]) / 2f, totalBase, boldPaint)
                 canvas.drawText(String.format(Locale.US, "%,.0f", grandTotalPaid), (xPos[7] + xPos[8]) / 2f, totalBase, boldPaint)
                 canvas.drawText(String.format(Locale.US, "%,.0f", grandTotalPending), (xPos[8] + xPos[9]) / 2f, totalBase, boldPaint)
@@ -1378,7 +1382,7 @@ object PdfGenerator {
                 curY += totalH + 18f
 
                 val words = IndianNumberToWordsHelper.convertToWords(grandTotalAmount)
-                canvas.drawText("Total Monthly Amount in Words: $words", (leftMargin + rightMargin) / 2f, curY, boldPaint)
+                canvas.drawText("Total $scopeTitle Amount in Words: $words", (leftMargin + rightMargin) / 2f, curY, boldPaint)
 
                 val sigY = (curY + 52f).coerceAtMost(555f)
                 boldPaint.textSize = 9.5f
@@ -1392,7 +1396,8 @@ object PdfGenerator {
 
         val dir = File(context.cacheDir, "generated_pdfs").apply { mkdirs() }
         val sanitized = monthYear.replace(" ", "_").replace("/", "-")
-        val outputFile = File(dir, "Monthly_Summary_${sanitized}.pdf")
+        val filePrefix = if (isYearly) "Yearly_Summary" else "Monthly_Summary"
+        val outputFile = File(dir, "${filePrefix}_${sanitized}.pdf")
         FileOutputStream(outputFile).use { out ->
             doc.writeTo(out)
         }
